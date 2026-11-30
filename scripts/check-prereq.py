@@ -252,6 +252,11 @@ def evaluate_prerequisites(root: Path, command: str) -> dict[str, Any]:
                 "`/ase-adopt` and `/ase-setup` are mutually exclusive."
             )
             run_first.append("/ase-plan")
+        if not (root / "scripts" / "ci" / "fast.sh").is_file():
+            warnings.append(
+                "`scripts/ci/fast.sh` does not exist in this workspace (normal for `/ase-adopt` in `local` mode or an Umbrella Father `orchestrator`). "
+                "Do NOT run `scripts/ci/fast.sh` and do NOT block adoption on exit code 127: set `Fast CI command` in `AGENTS.md` to `python3 .ase/scripts/ase-topology.py --rollup` (for an Umbrella Father) or the repo's real test command / `none`."
+            )
 
     elif command in ("ase-plan", "ase-memo", "ase-context"):
         if not baseline_ready:

@@ -11,9 +11,17 @@ Prepare ASE Lite in `local` Git mode on a repository that already exists (or tha
 
 Never commit, push, create or switch branches, open PRs, install dependencies, or change CI, remote settings or application code. Do not read or record secrets (`.env`, credentials, tokens, private keys); describe them only as "configuration present".
 
-## 1. Check prerequisites, starting point, and `.ase/` encapsulation
+## 1. Check prerequisites, topology role (`standalone | orchestrator | member`), and `.ase/` encapsulation
 
-0. Run `python3 .ase/scripts/check-prereq.py --command ase-adopt` (or `scripts/check-prereq.py --command ase-adopt`). If it exits with `1` (because `M0 | PASS` is already active in `remote` mode), stop and remind the Human Owner to run `/ase-plan`.
+0. Run `python3 .ase/scripts/check-prereq.py --command ase-adopt` (or `scripts/check-prereq.py --command ase-adopt`) and `python3 .ase/scripts/ase-topology.py --scan` (or `scripts/ase-topology.py --scan`).
+   - If `check-prereq.py` exits with `1` (because `M0 | PASS` is already active in `remote` mode), stop and remind the Human Owner to run `/ase-plan`.
+   - **Check the detected topology `role` from `ase-topology.py --scan`:**
+     - **`role: orchestrator` (Father Umbrella Workspace containing child sub-projects):**
+       - The Father is a conversational orchestrator over `member_children` and `unmanaged_children`—it does **not** have application code or `scripts/ci/fast.sh` at the Father root!
+       - **Never run or keep `scripts/ci/fast.sh` or `scripts/ci/gate.sh` in an Umbrella Father (or in any repository where `scripts/ci/fast.sh` does not exist on disk).** For `role: orchestrator`, set `Fast CI command` and `Gate CI command` in `AGENTS.md` to `` `python3 .ase/scripts/ase-topology.py --rollup` `` (or `` `none` ``).
+       - If `unmanaged_children` are detected (sub-project folders without `.ase/`), proactively ask the Human Owner during the baseline proposal if you should onboard them via `python3 .ase/scripts/ase-topology.py --onboard-child <subfolder>`.
+     - **`role: member` (Child Project inside an Umbrella Father):**
+       - If `<child>/.ase/project-memory/state/HANDOFF.json` contains a pending `ONBOARD_ADOPT` handoff (`HO-NNNN`), acknowledge it (`python3 .ase/scripts/ase-topology.py --ack <HO-NNNN>`) and complete it (`--complete <HO-NNNN>`) when `M0-A | PASS` is recorded.
 1. **Verify `.ase/` encapsulation and check for stray template clones before proceeding:**
    - Confirm that the workspace uses the encapsulated `.ase/` layout (`.ase/project-memory/`, `.ase/specs/`, `.ase/scripts/`, `.ase/templates/`) with visible `deliverables/` and IDE hooks (`.agents/`, `.github/`, `AGENTS.md`, `.vscode/settings.json`) at the repository root (run `python3 <template>/install.py . --verify-layout` if available, or check the folders directly).
    - Check whether a raw clone of `agentic-dcp-template` (e.g., `ase-tool/agentic-dcp-template/` or `agentic-dcp-template/`) is sitting inside the project workspace outside `.ase/template/`. If found, stop and warn the Human Owner so it can be moved into `.ase/template/` or outside the project workspace and excluded from Git before proceeding.
@@ -51,7 +59,10 @@ Record facts with their source file (`inputs/...` or repo path). Mark anything i
 
 Show the Human Owner a concise proposal, then wait for explicit approval (HAG-02):
 
-- **Configuration** for the `AGENTS.md` table: `Lite`, `antigravity` (or `vscode`), `Project context` (`work` or `personal`), `Git mode` `local`, `Working branch` (current branch), `Accepted branch` `none`, `Review policy` (`solo-owner` unless a reviewer exists), `Stack`, `Fast CI command` and `Gate CI command` taken from the repository's existing scripts/CI (or `none`).
+- **Configuration** for the `AGENTS.md` table: `Lite`, `antigravity` (or `vscode`), `Project context` (`work` or `personal`), `Git mode` `local`, `Working branch` (current branch), `Accepted branch` `none`, `Review policy` (`solo-owner` unless a reviewer exists), `Stack`, `Fast CI command` and `Gate CI command`:
+  - **CRITICAL:** Never leave `Fast CI command` or `Gate CI command` set to the template placeholder `scripts/ci/fast.sh` or `scripts/ci/gate.sh` unless those exact scripts exist in the repository!
+  - If `role == "orchestrator"` (Umbrella Father), set `Fast CI command` and `Gate CI command` to `` `python3 .ase/scripts/ase-topology.py --rollup` ``.
+  - Otherwise, use the repository's real existing test command (e.g. `pytest`, `npm test`, `mvn -q test`), or set it to `` `none` `` if no test command exists yet.
 - **As-is DCP** (short, facts first):
   - `dcp/00-project-management/README.md`: purpose of the system as stated in the repo, owner/team if stated, and how the Human Owner receives work (tickets, requests).
   - `dcp/02-architecture/as-is.md`: components and modules, entry points, data stores, external integrations, deployment hints, and a small Mermaid diagram if useful.
@@ -64,8 +75,11 @@ Show the Human Owner a concise proposal, then wait for explicit approval (HAG-02
 
 After approval:
 
-1. Fill the `AGENTS.md` configuration table and write the approved DCP files and state. Keep each file short; link to repository files instead of copying them.
-2. Run the declared Fast command once, unchanged, and record the exact command and result. A failure is recorded as the as-is baseline condition in `KNOWN_ISSUES.md`, not fixed and not hidden. If the command cannot run (missing tool or service), record `NOT RUN` and why.
+1. Fill the `AGENTS.md` configuration table and write the approved DCP files and state. Keep each file short; link to repository files instead of copying them. Follow the **Single-Channel Output Rule** (`AGENTS.md` §11.4: write persistent documents only to disk and give a concise clickable link in chat, never repeating file contents in chat).
+2. **Verify baseline command (Never block `/ase-adopt` on a missing `scripts/ci/fast.sh`):**
+   - **If `role == "orchestrator"` (Umbrella Father):** Run `python3 .ase/scripts/ase-topology.py --rollup` to generate `.ase/project-memory/state/FEDERATION_STATE.json`, and for any `unmanaged_children` the Human Owner approved onboarding, run `python3 .ase/scripts/ase-topology.py --onboard-child <subfolder>`.
+   - **If `role == "standalone"` or `role == "member"`:** If a real `Fast CI command` is declared (and is not `none`), run it once unchanged and record the result. A failure or missing command during `/ase-adopt` is **never** a blocker that stops adoption or marks the task `BLOCKED`—record any failure in `state/KNOWN_ISSUES.md` (or record `NOT RUN` if `none` or missing tool/service) and proceed to complete `M0-A | PASS`.
+   - **If `role == "member"` with an active `ONBOARD_ADOPT` handoff (`HO-NNNN`):** Run `python3 .ase/scripts/ase-topology.py --complete <HO-NNNN> --summary "I completed M0-A adoption and verified the baseline."`.
 3. Run `python3 scripts/build-traceability.py --mode lite` and confirm it executes.
 4. Confirm the ASE files are not staged or tracked unless the Human Owner chose to version them: `git status --short` must not list them in `local` footprint.
 5. Set `PROJECT_STATE.md` to `M0-A | PASS` with the approval date, stack, and baseline summary; leave `M0` as `NOT APPLICABLE (local Git mode)`. Set the task `DONE` and append one row with `scripts/append-task-log.py`.
