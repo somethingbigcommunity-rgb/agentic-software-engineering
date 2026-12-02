@@ -66,6 +66,7 @@ GRAPHIFY_HARNESS_EXCLUDES = [
     ".ase/specs/",
     ".agents/",
     ".github/",
+    "runbooks/",
     "handover/",
     ".vscode/",
     "graphify-out/",

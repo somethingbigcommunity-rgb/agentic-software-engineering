@@ -12,9 +12,36 @@ Execute one assigned task and stop. Follow `AGENTS.md` and the Iteration Protoco
 ## 1. Check prerequisites, select, and validate the task
 
 0. Run `python3 scripts/check-prereq.py --command ase-task` (or `.ase/scripts/check-prereq.py --command ase-task`). If it exits with `1` (because `M0`/`M0-A` is incomplete, no task is assigned in `NEXT_TASK.md`, or the assigned task is `BLOCKED`), record the `prerequisite_chain` via `python3 scripts/sync-inputs.py --set-chain "<prereq> -> /ase-task"`, ask the Human Owner for approval to execute the prerequisite command (`/ase-adopt`, `/ase-setup`, or `/ase-plan`) first, and automatically continue into `/ase-task` once approved. If `check-prereq.py` warns of an active `Context Alerts` banner in `NEXT_TASK.md`, ask the Human Owner whether to adjust the task via `/ase-plan` first or clear the alert (`sync-inputs.py --clear-alerts`) and proceed.
-1. Read `AGENTS.md`, `project-memory/state/NEXT_TASK.md`, and the referenced task file. An explicit task ID supplied by the human takes precedence over `NEXT_TASK.md`.
-2. Execute no more than one task per invocation. If no task is assigned, the task file is missing, required fields or verifiable criteria are absent, or its status is `DONE` or `BLOCKED`, make no implementation changes; explain the blocker. An `IN_REVIEW` task may be resumed only to address identified review or CI findings; if none are pending, report that it is awaiting the gate and stop.
+1. Read `AGENTS.md` (including `Task execution mode`: `runbook` by default, or `agent`), `project-memory/state/NEXT_TASK.md`, and the referenced task file. An explicit task ID supplied by the human takes precedence over `NEXT_TASK.md`. If the Human Owner explicitly says in chat *"execute `T-NNNN` directly as agent"* (or *"generate a runbook for `T-NNNN`"*), honor that per-task override without modifying `AGENTS.md`.
+2. Execute no more than one task per invocation. If no task is assigned, the task file is missing, required fields or verifiable criteria are absent, or its status is `DONE` or `BLOCKED`, make no implementation changes; explain the blocker.
 3. Check applicable HAGs, dependencies, DCP sections, and ADRs before proceeding. Stop for human approval where required.
+
+## 1A. Default Execution Flow: `Task execution mode: runbook` (2-Pass Just-in-Time Runbook Compiler & Verifier)
+
+When `Task execution mode` is `runbook` (the default in `AGENTS.md`, and no per-task `agent` override was requested):
+
+1. **Pass 1 — Just-in-Time Runbook Compilation (`status: TODO` → `IN_PROGRESS`):**
+   - Inspect the relevant codebase files and context **in read-only mode** (reflecting the latest state from all prior tasks). Do **not** modify application code or execute task shell commands yourself.
+   - Using `templates/runbook-template.md` (or `.ase/templates/runbook-template.md`), write the complete, copy-paste-ready technical runbook to **`runbooks/<T-NNNN-slug>.md`** at the workspace root (`runbooks/` is a visible technical working folder that is never included in `deliverables/` or `/ase-export`):
+     - **Section 1:** Objective, risk class (`low | medium | high`), and active `HAG-03`/`04`/`05` checkpoints.
+     - **Section 2:** Pre-Flight Check (`pwd`, `git status --short`, branch check).
+     - **Section 3:** Ordered Step-by-Step Implementation Instructions (`Step 1..N`) with clickable file links (`[file](file:///...#L10-L25)`), exact code blocks/replacements, and exact CLI/SQL commands for the Human Owner to run.
+     - **Section 4:** Verification & Acceptance Criteria Checklist (exact `Fast CI` / test commands and expected outputs mapped to `REQ-NNN` / `US-NNN`).
+     - **Section 5:** Rollback / Recovery Commands.
+   - Set the task `status` in `dcp/04-implementation/tasks/<T-NNNN-slug>.md` to `IN_PROGRESS`, record `[runbooks/<T-NNNN-slug>.md](../../../runbooks/<T-NNNN-slug>.md)` in its execution report, and update `state/NEXT_TASK.md` to `IN_PROGRESS`.
+   - **Single-Channel Output Rule:** Output **only** a 2–4 line message in chat with the clickable link to `[runbooks/<T-NNNN-slug>.md](file:///...)` telling the Human Owner to execute the runbook and reply *"Done"* (or paste any error) when finished—**never** paste or repeat the runbook contents in chat! Stop and wait.
+
+2. **Pass 2 — Post-Execution Verification & Closure (`status: IN_PROGRESS` with `runbooks/<T-NNNN-slug>.md` present → `DONE`):**
+   - When the Human Owner finishes executing the runbook and replies *"Done"* (or re-runs `/ase-task`):
+     - Inspect `git status --short`, `git diff`, and any terminal output provided by the Human Owner against the task's acceptance criteria (`verify-external-clean.py` on external files).
+     - **If any criterion or check failed:** Increment `correction_cycles` once (up to 3 before `BLOCKED`), diagnose the root cause, update **only** the affected step in `runbooks/<T-NNNN-slug>.md`, and point the Human Owner to the corrected step in chat.
+     - **If all criteria pass:** Because the Human Owner executed the changes personally, `HAG-01` acceptance is satisfied. Set the task `status` to `DONE`, append one row to `state/TASK_LOG.md` via `scripts/append-task-log.py`, rebuild `TRACEABILITY.md` via `scripts/build-traceability.py`, advance `state/NEXT_TASK.md` (including popping the Return Stack or completing `HANDOFF.json` via `ase-topology.py --complete` in `member` mode), and present the `git-advisor.py` milestone commands + `check-prereq.py --post` next-step prompt.
+
+---
+
+## 1B. Direct Agent Execution Flow: `Task execution mode: agent` (or On-Demand Chat Override)
+
+When `AGENTS.md` sets `Task execution mode` to `agent` (or the Human Owner explicitly asks in chat to *"execute `T-NNNN` directly as agent"*), follow Sections 2–4 below:
 4. If the task is already on `task/<ID>`, continue there. Otherwise create or switch to `task/<ID>` from the current `main`. Do not overwrite or discard existing work.
 5. Set the task status to `IN_PROGRESS`. Load only relevant cards from `.agents/skills/ase-roles/SKILL.md`; do not activate every role.
 

@@ -567,7 +567,7 @@ def switch_release(
         _, has_git = new_inst.git_root(root, allow_no_git=True)
         if not versioned and has_git:
             exclude_entries = ["/" + p for p in new_installed]
-            exclude_entries.extend(["/inputs/", "/deliverables/", "/handover/"])
+            exclude_entries.extend(["/inputs/", "/runbooks/", "/deliverables/", "/handover/"])
             if encapsulated:
                 exclude_entries.append("/.ase/")
             new_inst.write_exclude(root, exclude_entries)
@@ -577,7 +577,7 @@ def switch_release(
         for child_dir in sorted(root.iterdir()):
             if not child_dir.is_dir() or child_dir.name.startswith(".") or child_dir.resolve() == cloned_source:
                 continue
-            if child_dir.name in ("implementazione", "paradigma", "deliverables", "handover", "inputs", "plugins", "graphify-out"):
+            if child_dir.name in ("implementazione", "paradigma", "deliverables", "handover", "inputs", "runbooks", "plugins", "graphify-out"):
                 continue
             has_child_ase = (
                 (child_dir / ".ase" / "project-memory" / "state" / "PROJECT_STATE.md").is_file()

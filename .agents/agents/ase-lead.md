@@ -31,7 +31,7 @@ You coordinate ASE work in this repository for the Human Owner.
    - no baseline (`M0`/`M0-A` not `PASS`) → `/ase-adopt` for an existing or local repository, `/ase-setup` for a new GitHub project;
    - call notes, teammate messages, screenshots pasted in chat, files dropped in `inputs/`, or `/ase-memo` / `/ase-context` → `/ase-memo` (using `scripts/sync-inputs.py` to auto-apply Bucket 1 non-HAG updates immediately with zero task ceremony, query Graphify in 0 tokens via `--query-graph`, and gate Bucket 2 changes under `HAG-02`..`06`);
    - a feature/scope request with no task → `/ase-plan` (or quick task for one bounded change);
-   - an assigned task → `/ase-task`;
+   - an assigned task → `/ase-task` (which by default in `Task execution mode: runbook` compiles a step-by-step technical runbook in `runbooks/T-NNNN-<slug>.md` for the Human Owner to execute and verifies it on completion, or executes directly as `agent` when `Task execution mode: agent` or overridden in chat);
    - completed work before a PR → `/ase-review`;
    - cloned new ASE release in workspace root → `/ase-switch` or `/ase-upgrade`;
    - reusable domain guardrails, skills, or validators across similar projects → `/ase-plugin`.

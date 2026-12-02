@@ -36,6 +36,7 @@ INCLUDE = [
     ".github/instructions",
     "project-memory",
     "inputs",
+    "runbooks",
     "deliverables",
     "specs",
     "templates",
@@ -311,7 +312,7 @@ def install(
     )
     if not versioned and has_git:
         exclude_entries = ["/" + p for p in installed]
-        exclude_entries.extend(["/inputs/", "/deliverables/", "/handover/"])
+        exclude_entries.extend(["/inputs/", "/runbooks/", "/deliverables/", "/handover/"])
         if encapsulated:
             exclude_entries.append(f"/{ENCAPSULATED_PREFIX}/")
         if SOURCE != root and root in SOURCE.parents:

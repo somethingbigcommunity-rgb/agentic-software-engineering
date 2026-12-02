@@ -4,6 +4,10 @@
 
 Goal: non-overlapping command responsibilities with deterministic Step 0 prerequisite enforcement (`scripts/check-prereq.py`), 3-Zone Workspace separation (visible root `deliverables/` + hidden `.ase/specs/` + automatic `.vscode/settings.json` `files.exclude` Explorer cleanup), in-place post-work deliverable curation (`/ase-pack`), and one-click external stakeholder `.zip` handover export (`/ase-export`).
 
+- **Default Runbook Task Execution Mode (`Task execution mode: runbook`) & Root `runbooks/` Technical Working Directory (ADR-010)**:
+  - Sets `Task execution mode: runbook` as the default in `AGENTS.md` (`## Project configuration`) with zero new commands required (and supports on-demand per-task `agent` override in chat).
+  - Pre-creates `runbooks/` at the workspace root so `/ase-task` compiles a step-by-step technical runbook (`runbooks/T-NNNN-<slug>.md` from `templates/runbook-template.md`) in Pass 1 and verifies/closes the task in Pass 2 once executed by the Human Owner.
+  - Treats `runbooks/` strictly as technical working material: excluded from `deliverables/`, `deliverables/INDEX.md` (`/ase-pack`), and exported `.zip` handover archives (`/ase-export`).
 - **Federated Multi-Project Hierarchy (`orchestrator` vs. `member`), Polymorphic `HANDOFF.json` Protocol, Single-Channel Output Rule & Explicit `/ase-memo`, `/ase-switch`, and `/ase-upgrade` Skills (`scripts/ase-topology.py`, ADR-009)**:
   - **Umbrella Father Orchestrator + Autonomous Child Projects (`scripts/ase-topology.py`):** Auto-detects `standalone`, `orchestrator` (Father Umbrella Root), `member` (Child ASE Project), and `unmanaged_child` subfolders in `< 10ms` (`0` LLM tokens); proactively offers `--onboard-child` for unmanaged sub-projects.
   - **Polymorphic 6-Type & Temporal (`T0..T3`) `HANDOFF.json` Protocol:** Supports `ONBOARD_ADOPT`, `CONTEXT_MEMO_SYNC`, `CONTRACT_AND_PLAN`, `TASK_OR_HOTFIX_EXECUTION`, `INTEGRATION_REVIEW_GATE`, and `DELIVERABLE_PACK_ROLLUP` handoffs with automatic sibling dependency DAG unblocking (`WAITING_DEPENDENCY -> PENDING`), SHA-256 contract drift alerts, and `0`-token `state/FEDERATION_STATE.json` rollups.

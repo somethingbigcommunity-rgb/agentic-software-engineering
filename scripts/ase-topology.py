@@ -49,6 +49,7 @@ IGNORED_DIRS = {
     "artifacts",
     "handover",
     "inputs",
+    "runbooks",
     "plugins",
     "graphify-out",
     "implementazione",

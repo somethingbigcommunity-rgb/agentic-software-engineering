@@ -38,6 +38,7 @@ EXCLUDED_ROOT_NAMES = {
     ".mcp.json",
     "graphify-out",
     "inputs",
+    "runbooks",
     "deliverables",
     "artifacts",
     "handover",
@@ -61,7 +62,7 @@ def _is_ase_installed_path(rel_posix: str, installed_files: dict[str, Any], root
         return True
     if rel_posix in (".github/instructions/ase.instructions.md", ".agents/rules/ase.md"):
         return True
-    if rel_posix.startswith((".github/agents/", ".github/instructions/", ".agents/", ".ase/")):
+    if rel_posix.startswith((".github/agents/", ".github/instructions/", ".agents/", ".ase/", "runbooks/")):
         return True
     if rel_posix == "AGENTS.md":
         text = (root / "AGENTS.md").read_text(encoding="utf-8", errors="ignore")

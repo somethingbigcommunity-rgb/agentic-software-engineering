@@ -96,6 +96,22 @@ def check_baseline_state(memory_dir: Path) -> tuple[bool, bool]:
     return m0_pass, m0a_pass
 
 
+def read_task_execution_mode(root: Path) -> str:
+    """Return configured Task execution mode from AGENTS.md (default: 'runbook')."""
+    for cand in (root / "AGENTS.md", root / ".agents" / "AGENTS.md", root / ".ase" / "AGENTS.md"):
+        if cand.is_file():
+            m = re.search(
+                r"^\|\s*Task execution mode\s*\|\s*`([^`]+)`",
+                cand.read_text(encoding="utf-8"),
+                re.MULTILINE | re.IGNORECASE,
+            )
+            if m:
+                val = m.group(1).strip().lower()
+                if val in ("runbook", "agent"):
+                    return val
+    return "runbook"
+
+
 def read_next_task(memory_dir: Path) -> dict[str, str]:
     info = {
         "id": "none",
@@ -207,6 +223,7 @@ def evaluate_prerequisites(root: Path, command: str) -> dict[str, Any]:
     memory_dir = resolve_memory_dir(root)
     m0_pass, m0a_pass = check_baseline_state(memory_dir)
     baseline_ready = m0_pass or m0a_pass
+    task_execution_mode = read_task_execution_mode(root)
     next_task = read_next_task(memory_dir)
     tasks = collect_task_states(memory_dir)
 
@@ -431,6 +448,7 @@ def evaluate_prerequisites(root: Path, command: str) -> dict[str, Any]:
         "command": f"/{command}",
         "canonical_command": canonical_cmd,
         "is_context_alias": command in ("ase-memo", "ase-context"),
+        "task_execution_mode": task_execution_mode,
         "ok": ok,
         "m0_pass": m0_pass,
         "m0a_pass": m0a_pass,
@@ -450,6 +468,7 @@ def evaluate_post_command(root: Path, command: str) -> dict[str, Any]:
     memory_dir = resolve_memory_dir(root)
     m0_pass, m0a_pass = check_baseline_state(memory_dir)
     baseline_ready = m0_pass or m0a_pass
+    task_execution_mode = read_task_execution_mode(root)
     next_task = read_next_task(memory_dir)
     tasks = collect_task_states(memory_dir)
 

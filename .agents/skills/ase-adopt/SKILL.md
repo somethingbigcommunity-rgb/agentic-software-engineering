@@ -59,7 +59,7 @@ Record facts with their source file (`inputs/...` or repo path). Mark anything i
 
 Show the Human Owner a concise proposal, then wait for explicit approval (HAG-02):
 
-- **Configuration** for the `AGENTS.md` table: `Lite`, `antigravity` (or `vscode`), `Project context` (`work` or `personal`), `Git mode` `local`, `Working branch` (current branch), `Accepted branch` `none`, `Review policy` (`solo-owner` unless a reviewer exists), `Stack`, `Fast CI command` and `Gate CI command`:
+- **Configuration** for the `AGENTS.md` table: `Lite`, `antigravity` (or `vscode`), `Task execution mode` (`runbook` by default, or `agent` if requested by the Human Owner), `Project context` (`work` or `personal`), `Git mode` `local`, `Working branch` (current branch), `Accepted branch` `none`, `Review policy` (`solo-owner` unless a reviewer exists), `Stack`, `Fast CI command` and `Gate CI command`:
   - **CRITICAL:** Never leave `Fast CI command` or `Gate CI command` set to the template placeholder `scripts/ci/fast.sh` or `scripts/ci/gate.sh` unless those exact scripts exist in the repository!
   - If `role == "orchestrator"` (Umbrella Father), set `Fast CI command` and `Gate CI command` to `` `python3 .ase/scripts/ase-topology.py --rollup` ``.
   - Otherwise, use the repository's real existing test command (e.g. `pytest`, `npm test`, `mvn -q test`), or set it to `` `none` `` if no test command exists yet.

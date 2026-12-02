@@ -59,6 +59,7 @@ INTERNAL_ROOT_DIRS = {
     ".git",
     "graphify-out",
     "inputs",
+    "runbooks",
     "deliverables",
     "artifacts",
     "handover",
