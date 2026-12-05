@@ -218,6 +218,40 @@ def check_pending_context_hag(memory_dir: Path) -> str:
     return m.group(1).upper() if m else ""
 
 
+def detect_duplicate_markdown_files(root: Path) -> list[str]:
+    """Scan docs/, deliverables/, and runbooks/ for duplicate .md basenames or mirrored content hashes (ADR-011)."""
+    scan_roots = [root / "docs", root / "deliverables", root / "runbooks"]
+    by_basename: dict[str, list[str]] = {}
+    by_hash: dict[str, list[str]] = {}
+    ignored_names = {"README.md", "INDEX.md", ".gitkeep", "CHANGELOG.md", "RELEASE-NOTES.md"}
+
+    for sdir in scan_roots:
+        if not sdir.is_dir():
+            continue
+        for p in sorted(sdir.rglob("*.md")):
+            if not p.is_file() or p.name in ignored_names:
+                continue
+            rel = p.relative_to(root).as_posix()
+            by_basename.setdefault(p.name, []).append(rel)
+            norm_text = re.sub(r"\s+", " ", p.read_text(encoding="utf-8", errors="ignore")).strip()
+            if len(norm_text) >= 60:
+                h = hashlib.sha256(norm_text.encode("utf-8")).hexdigest()
+                by_hash.setdefault(h, []).append(rel)
+
+    violations: list[str] = []
+    for name, paths in sorted(by_basename.items()):
+        if len(paths) > 1:
+            violations.append(
+                f"DUPLICATE_FILE_VIOLATION (same filename `{name}` in multiple folders): {', '.join(paths)}"
+            )
+    for _, paths in sorted(by_hash.items()):
+        if len(paths) > 1:
+            msg = f"DUPLICATE_FILE_VIOLATION (identical content mirrored across files): {', '.join(paths)}"
+            if msg not in violations:
+                violations.append(msg)
+    return violations
+
+
 def evaluate_prerequisites(root: Path, command: str) -> dict[str, Any]:
     root = root.resolve()
     memory_dir = resolve_memory_dir(root)
@@ -597,6 +631,7 @@ def evaluate_post_command(root: Path, command: str) -> dict[str, Any]:
         "chain_reason": chain_reason,
         "chain_approval_prompt": chain_approval_prompt,
         "graphify_advisory": graphify_advisory,
+        "duplicate_file_violations": detect_duplicate_markdown_files(root),
         "next_task": next_task,
     }
 
@@ -633,6 +668,8 @@ def format_post_report(res: dict[str, Any]) -> str:
         lines.append("No automatic downstream command trigger detected.")
     if res["graphify_advisory"]:
         lines.append(f"GRAPHIFY ADVISORY: {res['graphify_advisory']}")
+    for v in res.get("duplicate_file_violations", []):
+        lines.append(f"ERROR: {v}")
     return "\n".join(lines)
 
 

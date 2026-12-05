@@ -1,5 +1,8 @@
 # AGENTS.md
 
+> **MANDATORY SINGLE-CHANNEL OUTPUT RULE (HARD 4-LINE CHAT CAP):**
+> Whenever you create or update **any** `.md` file on disk (plan, DCP spec, ADR, runbook, review report, questionnaire, audit), write the full content **ONLY inside that single canonical file**, and your chat message in that turn **MUST NOT EXCEED 4 LINES TOTAL** (Lines 1–2: clickable `[basename.md](file:///...)` link; Lines 3–4: the single `HAG-*` or chain approval question). **Never** output tables, bullet lists, code blocks, section headers, or summaries of a written file in chat unless the Human Owner explicitly asks for it in chat, and **never** mirror duplicate files across folders (e.g. `docs/` and `deliverables/`).
+
 Global rules (prompt level L1) for every agent working in this repository, in any harness (GitHub Copilot, Antigravity). This repository follows the **Agentic Software Engineering (ASE) harness v0.2**.
 
 ## Project configuration
@@ -57,8 +60,8 @@ repository-root/
 ```
 
 - **Normative** files (`dcp/`, `adr/`) change only through human approval (HAG-02 for architecture). Exception: the `status` and `correction_cycles` fields of task files in `dcp/04-implementation/tasks/` are descriptive, and non-HAG informational rows of `dcp/00-project-management/project-charter.md` (*Chi*, *Perché*, *Quando*, *Come* governance) and `dcp/03-design/conventions.md` may be updated row-by-row during Continuous Context & Memory Updates (`/ase-memo`, `/ase-context`, `/ase-plan`) without opening a `T-NNNN` task.
-- **Descriptive** files (`state/`) are updated by agents at step 7 of the Iteration Protocol or during Continuous Context Updates (`state/CONTEXT_LOG.md`, `state/INPUTS_STATE.json`, `state/KNOWN_ISSUES.md`, `state/NEXT_TASK.md`) without approval.
-- `state/TASK_LOG.md` and `state/CONTEXT_LOG.md` are append-only. `state/TRACEABILITY.md` is generated; never edit it by hand.
+- **Descriptive** files (`state/`) are updated by agents at step 7 of the Iteration Protocol or during Continuous Context Updates (`state/CONTEXT_LOG.md`, `state/PROCESS_LOG.md`, `state/INPUTS_STATE.json`, `state/KNOWN_ISSUES.md`, `state/NEXT_TASK.md`) without approval.
+- `state/TASK_LOG.md`, `state/CONTEXT_LOG.md`, and `state/PROCESS_LOG.md` (`scripts/log-process.py`) are append-only. `state/TRACEABILITY.md` is generated; never edit it by hand.
 - Read only what the current task needs. Start from `state/NEXT_TASK.md` and the task file.
 
 ## 3. Git model
@@ -113,7 +116,7 @@ For persistent application records, do not reuse identifiers while stale referen
 - **No change outside a task.** Every change to the repository (code, dependencies, configuration, documentation) happens inside a task file. If asked for a change with no assigned task, do not perform it: propose the task (goal, risk, criteria), create it with `/ase-plan` or the template, and wait until it is assigned. Each backlog-planning run of `/ase-setup` or `/ase-plan` opens its own task file (e.g. `T-0001: P0 setup`, `T-0012: plan W-02`), writes only within that task and logs it in `TASK_LOG.md` when closed. Creating a task file in `TODO` is how a task starts, so it is not a change outside a task. Read-only questions, analysis, and **Bucket 1 Continuous Context & Memory Updates** (`/ase-memo`, `/ase-context`, or `/ase-plan` Context Mode via `scripts/sync-inputs.py` updating `state/CONTEXT_LOG.md`, `state/INPUTS_STATE.json`, `state/KNOWN_ISSUES.md`, `state/NEXT_TASK.md` alerts/chains, and non-HAG informational rows of `project-charter.md` / `conventions.md`) need no `T-NNNN` task file; any Bucket 2 normative change (`HAG-02`..`HAG-06`) stops for human approval before modifying normative files or opening a `/ase-plan` task.
 - Task states: `TODO → IN_PROGRESS → IN_REVIEW → DONE`, or `BLOCKED` / `PAUSED` (suspended on the Return Stack in `state/NEXT_TASK.md` while an inner WBS sequence `T-NNNN.1` runs) / `DEFERRED` (postponed to a later Wave) / `SUPERSEDED` (retired by a roadmap pivot).
 - Each failed verification increments `correction_cycles`. **At the third failure the task becomes `BLOCKED`** and a human decides. In a local-only project without CI automation, a passing declared Fast CI command on `main` is the local gate evidence required for `DONE`; never describe it as hosted CI.
-- On `DONE`, `BLOCKED`, `PAUSED`, `DEFERRED`, or `SUPERSEDED`, append one line to `state/TASK_LOG.md`.
+- On `DONE`, `BLOCKED`, `PAUSED`, `DEFERRED`, or `SUPERSEDED`, append one line to `state/TASK_LOG.md`, and for every task modification step (both `PLANNED` backlog tasks and `UNPLANNED` WBS detours `T-NNNN.1`, Quick Tasks, hotfixes, and correction cycles), append a causal step entry (`what`, `why`, `where`, `trigger`, `verification`, `pattern_tag`) to hidden `.ase/project-memory/state/PROCESS_LOG.md` via `python3 .ase/scripts/log-process.py`.
 - If the task conflicts with an ADR or the architecture, stop and report: do not decide alone.
 
 ## 6. Risk class

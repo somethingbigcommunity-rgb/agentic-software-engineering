@@ -55,9 +55,9 @@ Follow this strict **3-Tier Lookup Order** to minimize token usage and human fri
 
 Record facts with their source file (`inputs/...` or repo path). Mark anything inferred as `ASSUMPTION`, anything skipped by the owner as `SKIPPED (not relevant)`, and anything unknown as `UNKNOWN`; do not invent architecture.
 
-## 3. Propose the baseline
+## 3. Propose the baseline (Single-Channel Output Rule — Hard 4-Line Chat Cap)
 
-Show the Human Owner a concise proposal, then wait for explicit approval (HAG-02):
+Write the baseline proposal into the adoption task file (`.ase/project-memory/dcp/04-implementation/tasks/<ID>-adopt-<slug>.md`), and in chat output **at most 4 lines** (the clickable link to the task file + the `HAG-02` approval question—**never** copy or summarize the proposal tables/sections in chat):
 
 - **Configuration** for the `AGENTS.md` table: `Lite`, `antigravity` (or `vscode`), `Task execution mode` (`runbook` by default, or `agent` if requested by the Human Owner), `Project context` (`work` or `personal`), `Git mode` `local`, `Working branch` (current branch), `Accepted branch` `none`, `Review policy` (`solo-owner` unless a reviewer exists), `Stack`, `Fast CI command` and `Gate CI command`:
   - **CRITICAL:** Never leave `Fast CI command` or `Gate CI command` set to the template placeholder `scripts/ci/fast.sh` or `scripts/ci/gate.sh` unless those exact scripts exist in the repository!
@@ -82,11 +82,11 @@ After approval:
    - **If `role == "member"` with an active `ONBOARD_ADOPT` handoff (`HO-NNNN`):** Run `python3 .ase/scripts/ase-topology.py --complete <HO-NNNN> --summary "I completed M0-A adoption and verified the baseline."`.
 3. Run `python3 scripts/build-traceability.py --mode lite` and confirm it executes.
 4. Confirm the ASE files are not staged or tracked unless the Human Owner chose to version them: `git status --short` must not list them in `local` footprint.
-5. Set `PROJECT_STATE.md` to `M0-A | PASS` with the approval date, stack, and baseline summary; leave `M0` as `NOT APPLICABLE (local Git mode)`. Set the task `DONE` and append one row with `scripts/append-task-log.py`.
+5. Set `PROJECT_STATE.md` to `M0-A | PASS` with the approval date, stack, and baseline summary; leave `M0` as `NOT APPLICABLE (local Git mode)`. Set the task `DONE`, append one row with `scripts/append-task-log.py`, and log the baseline step in `.ase/project-memory/state/PROCESS_LOG.md` via `python3 .ase/scripts/log-process.py --task <ID> --command /ase-adopt --trigger "Initial M0-A baseline adoption" --what "I established the M0-A as-is baseline and project configuration" --why "Enable traceable task execution (HAG-02)"`.
 
-## 5. Hand off
+## 5. Hand off (Single-Channel Output Rule — Hard 4-Line Chat Cap)
 
-Report the configuration, files written, Fast result, known issues, and how to continue:
+Record the written files, Fast result, known issues, and `git-advisor.py` output in the task's execution report on disk, and in chat output **at most 4 lines** pointing to `[PROJECT_STATE.md](file:///...)` and asking if the Human Owner wants to chain into `/ase-plan` (or generate an optional `as-is-report` PDF / `/ase-plugin`):
 
 - one bounded change → `/ase-plan` quick task, then `/ase-task`;
 - a larger feature → `/ase-plan` with the feature description;
