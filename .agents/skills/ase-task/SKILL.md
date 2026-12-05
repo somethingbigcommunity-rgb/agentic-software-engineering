@@ -20,9 +20,10 @@ Execute one assigned task and stop. Follow `AGENTS.md` and the Iteration Protoco
 
 When `Task execution mode` is `runbook` (the default in `AGENTS.md`, and no per-task `agent` override was requested):
 
-1. **Pass 1 — Just-in-Time Runbook Compilation (`status: TODO` → `IN_PROGRESS`):**
-   - Inspect the relevant codebase files and context **in read-only mode** (reflecting the latest state from all prior tasks). Do **not** modify application code or execute task shell commands yourself.
-   - Using `templates/runbook-template.md` (or `.ase/templates/runbook-template.md`), write the complete, copy-paste-ready technical runbook to **`runbooks/<T-NNNN-slug>.md`** at the workspace root (`runbooks/` is a visible technical working folder that is never included in `deliverables/` or `/ase-export`):
+1. **Pass 1 — Just-in-Time Runbook Compilation & 4-Layer Correlation Discovery (`status: TODO` → `IN_PROGRESS`):**
+   - Run `python3 scripts/check-coherence.py --targets <target-files>` (or `.ase/scripts/check-coherence.py`) in `0` LLM tokens to discover **every correlated file** across symbol references (`SYMBOL_REF`), structural counterparts (`COUNTERPART_LAYER`), Graphify neighbors (`GRAPHIFY_NEIGHBOR`), and `PROCESS_LOG.md` co-changes (`HISTORICAL_COCHANGE`).
+   - Inspect the target files and correlated files **in read-only mode** (reflecting the latest state from all prior tasks). Do **not** modify application code or execute task shell commands yourself.
+   - Using `templates/runbook-template.md` (or `.ase/templates/runbook-template.md`), write the complete, copy-paste-ready technical runbook to **`runbooks/<T-NNNN-slug>.md`** at the workspace root (`runbooks/` is a visible technical working folder that is never included in `deliverables/` or `/ase-export`), populating **`## 2.5 Correlated Files & Ripple-Effect Matrix`** and including steps to update **all** correlated files inside `T-NNNN` (unless a correlated change crosses an `HAG-02`..`05` boundary, in which case propose a WBS `T-NNNN.1` sub-task):
      - **Section 1:** Objective, risk class (`low | medium | high`), and active `HAG-03`/`04`/`05` checkpoints.
      - **Section 2:** Pre-Flight Check (`pwd`, `git status --short`, branch check).
      - **Section 3:** Ordered Step-by-Step Implementation Instructions (`Step 1..N`) with clickable file links (`[file](file:///...#L10-L25)`), exact code blocks/replacements, and exact CLI/SQL commands for the Human Owner to run.
@@ -33,7 +34,7 @@ When `Task execution mode` is `runbook` (the default in `AGENTS.md`, and no per-
 
 2. **Pass 2 — Post-Execution Verification & Closure (`status: IN_PROGRESS` with `runbooks/<T-NNNN-slug>.md` present → `DONE`):**
    - When the Human Owner finishes executing the runbook and replies *"Done"* (or re-runs `/ase-task`):
-     - Inspect `git status --short`, `git diff`, and any terminal output provided by the Human Owner against the task's acceptance criteria (`verify-external-clean.py` on external files).
+     - Inspect `git status --short`, `git diff`, `python3 scripts/check-coherence.py --verify-diff` (to confirm zero dangling references in unmodified correlated files), and any terminal output provided by the Human Owner against the task's acceptance criteria (`verify-external-clean.py` on external files).
      - **If any criterion or check failed:** Increment `correction_cycles` once (up to 3 before `BLOCKED`), diagnose the root cause, update **only** the affected step in `runbooks/<T-NNNN-slug>.md`, and point the Human Owner to the corrected step in chat.
      - **If all criteria pass:** Because the Human Owner executed the changes personally, `HAG-01` acceptance is satisfied. Set the task `status` to `DONE`, append one row to `state/TASK_LOG.md` via `scripts/append-task-log.py`, append the step to `.ase/project-memory/state/PROCESS_LOG.md` via `python3 scripts/log-process.py --task <T-ID> --command /ase-task --trigger "Runbook task execution" --what "<what I changed>" --why "<rationale & driver>" [--pattern-tag "<tag>"]`, rebuild `TRACEABILITY.md` via `scripts/build-traceability.py`, advance `state/NEXT_TASK.md`, and in chat output **at most 4 lines** (`Single-Channel Output Rule`: clickable link to the updated task file + `check-prereq.py --post` next-step prompt).
 

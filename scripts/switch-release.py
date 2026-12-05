@@ -76,6 +76,8 @@ def discover_cloned_release(root: Path, explicit_source: Path | None = None) -> 
         resolved = explicit_source.resolve()
         if is_valid_release_dir(resolved):
             return resolved
+        if is_valid_release_dir(resolved / "dcp-template"):
+            return (resolved / "dcp-template").resolve()
         raise ValueError(f"Supplied --from-release is not a valid ASE template directory: {resolved}")
 
     # Check direct subdirectories first, then nested subdirectories (excluding .ase/project-memory and implementazione/dcp-template)
@@ -588,17 +590,18 @@ def switch_release(
                 switch_release(child_dir, explicit_source=cloned_source, keep_source=True)
                 upgraded_children.append(child_dir.name)
 
-        # Self-delete the cloned release directory if it sits inside root
+        # Self-delete the cloned release directory if it sits inside root (never delete canonical implementazione/dcp-template)
         deleted_clone_dir: str | None = None
         if not keep_source and cloned_source != root and root in cloned_source.parents:
             rel_clone = cloned_source.relative_to(root).as_posix()
-            shutil.rmtree(cloned_source)
-            deleted_clone_dir = rel_clone
-            # If parent folder (e.g. ase-tool/) is now empty, remove it too
-            parent_c = cloned_source.parent
-            while parent_c != root and parent_c.is_dir() and not any(parent_c.iterdir()):
-                parent_c.rmdir()
-                parent_c = parent_c.parent
+            if rel_clone not in ("implementazione/dcp-template", ".ase/template"):
+                shutil.rmtree(cloned_source)
+                deleted_clone_dir = rel_clone
+                # If parent folder (e.g. ase-tool/) is now empty, remove it too
+                parent_c = cloned_source.parent
+                while parent_c != root and parent_c.is_dir() and not any(parent_c.iterdir()):
+                    parent_c.rmdir()
+                    parent_c = parent_c.parent
 
         # Verify layout after switch
         if new_inst.verify_layout(root) != 0:

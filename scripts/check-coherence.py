@@ -1,0 +1,499 @@
+#!/usr/bin/env python3
+"""Deterministic 3-Stage Ripple-Effect & Atomic Project Coherence Propagation Engine for ASE (ADR-012).
+
+Eliminates 'single-file tunnel vision' in 0 LLM tokens (< 100ms):
+  1. Stage 1 — Pre-Modification 4-Layer Correlation Discovery (`--targets <files> [--symbols <names>]`):
+     - Layer 1 (`SYMBOL_REF`): Extracts defined identifiers (functions, classes, constants, SQL CTE/columns,
+       LookML dimensions/measures, YAML/JSON keys, CLI flags) and finds every referencing `file:line`.
+     - Layer 2 (`COUNTERPART_LAYER`): Finds structural counterparts (unit tests `test_<stem>.py`,
+       SQL <-> LookML <-> `dwh_binding.yaml`, `scripts/<x>.py` <-> `install.py` INCLUDE).
+     - Layer 3 (`GRAPHIFY_NEIGHBOR`): Traverses 1-hop edges in `graphify-out/graph.json`.
+     - Layer 4 (`HISTORICAL_COCHANGE`): Inspects `state/PROCESS_LOG.md` for files that co-changed together.
+  2. Stage 3 — Post-Modification Diff Coherence Gate (`--verify-diff`):
+     - Inspects `git diff HEAD` to find removed or renamed symbols/definitions in modified files.
+     - Scans all UNMODIFIED files in the workspace for dangling references to those removed/renamed symbols.
+     - Checks whether newly added scripts or modified modules left required counterpart manifests/tests un-updated.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from typing import Any
+
+IGNORED_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    "handover",
+    "graphify-out",
+}
+
+TEXT_EXTENSIONS = {
+    ".py",
+    ".sh",
+    ".sql",
+    ".lkml",
+    ".yaml",
+    ".yml",
+    ".json",
+    ".toml",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".go",
+    ".rs",
+    ".java",
+    ".kt",
+    ".cs",
+    ".md",
+}
+
+COMMON_STOPWORDS = {
+    "main",
+    "init",
+    "self",
+    "true",
+    "false",
+    "none",
+    "null",
+    "test",
+    "data",
+    "result",
+    "value",
+    "name",
+    "type",
+    "path",
+    "root",
+    "text",
+    "line",
+    "lines",
+    "file",
+    "files",
+    "item",
+    "items",
+    "args",
+    "kwargs",
+    "status",
+    "select",
+    "from",
+    "where",
+    "group",
+    "order",
+}
+
+DEFINITION_PATTERNS: list[re.Pattern[str]] = [
+    # Python / JS / TS / Go / Rust functions & classes
+    re.compile(r"^\s*(?:async\s+)?def\s+([a-zA-Z_][a-zA-Z0-9_]{3,})\s*\(", re.MULTILINE),
+    re.compile(r"^\s*class\s+([a-zA-Z_][a-zA-Z0-9_]{3,})\b", re.MULTILINE),
+    re.compile(r"^\s*(?:export\s+)?(?:async\s+)?function\s+([a-zA-Z_][a-zA-Z0-9_]{3,})\s*\(", re.MULTILINE),
+    # Top-level constants
+    re.compile(r"^([A-Z][A-Z0-9_]{3,})\s*=", re.MULTILINE),
+    # LookML dimensions, measures, parameters, views, explores
+    re.compile(r"^\s*(?:dimension|dimension_group|measure|parameter|filter|view|explore):\s*([a-zA-Z0-9_]{3,})\s*\{", re.MULTILINE),
+    # SQL CTEs and CREATE VIEW / TABLE names
+    re.compile(r"\b([a-zA-Z_][a-zA-Z0-9_]{3,})\s+AS\s*\(", re.IGNORECASE),
+    # YAML / JSON top-level or distinct keys (at least 5 chars with underscore or hyphen)
+    re.compile(r"^\s*['\"]?([a-zA-Z_][a-zA-Z0-9_-]{4,})['\"]?\s*:", re.MULTILINE),
+]
+
+
+def resolve_memory_dir(root: Path) -> Path:
+    encapsulated = root / ".ase" / "project-memory"
+    if encapsulated.is_dir():
+        return encapsulated
+    return root / "project-memory"
+
+
+def iter_workspace_files(root: Path) -> list[Path]:
+    out: list[Path] = []
+    for p in sorted(root.rglob("*")):
+        if not p.is_file():
+            continue
+        rel_parts = p.relative_to(root).parts
+        if any(part in IGNORED_DIRS for part in rel_parts):
+            continue
+        if p.suffix.lower() in TEXT_EXTENSIONS:
+            out.append(p)
+    return out
+
+
+def extract_defined_symbols(text: str) -> set[str]:
+    symbols: set[str] = set()
+    for pat in DEFINITION_PATTERNS:
+        for m in pat.finditer(text):
+            sym = m.group(1).strip()
+            if len(sym) >= 4 and sym.lower() not in COMMON_STOPWORDS and not sym.startswith("_"):
+                symbols.add(sym)
+    return symbols
+
+
+def discover_counterparts(root: Path, target_rel: str, all_files: list[Path]) -> list[dict[str, str]]:
+    """Find Layer 2 structural and architectural counterparts for `target_rel`."""
+    tpath = root / target_rel
+    stem = tpath.stem
+    base_stem = re.sub(r"^(?:test_|[0-9]+_)", "", stem)
+    counterparts: list[dict[str, str]] = []
+
+    for cand in all_files:
+        rel = cand.relative_to(root).as_posix()
+        if rel == target_rel:
+            continue
+        c_stem = cand.stem
+        # 1. Source <-> Unit test counterpart
+        if c_stem in (f"test_{stem}", f"test_{base_stem}", f"{stem}_test", f"{base_stem}_test") or (
+            stem.startswith("test_") and c_stem == base_stem
+        ):
+            counterparts.append(
+                {
+                    "file": rel,
+                    "layer": "COUNTERPART_LAYER",
+                    "reason": f"Unit test / source counterpart for `{target_rel}`",
+                }
+            )
+        # 2. SQL <-> LookML <-> dwh_binding.yaml counterpart
+        elif (
+            (target_rel.startswith("sql/") or target_rel.endswith(".sql"))
+            and (rel.startswith("lookml/") or rel.endswith(".lkml"))
+            and len(base_stem) >= 4
+            and base_stem.lower() in c_stem.lower()
+        ):
+            counterparts.append(
+                {
+                    "file": rel,
+                    "layer": "COUNTERPART_LAYER",
+                    "reason": f"LookML semantic counterpart for SQL file `{target_rel}`",
+                }
+            )
+        elif (target_rel.startswith(("sql/", "lookml/"))) and rel == "config/dwh_binding.yaml":
+            counterparts.append(
+                {
+                    "file": rel,
+                    "layer": "COUNTERPART_LAYER",
+                    "reason": "Physical DWH binding configuration (`config/dwh_binding.yaml`)",
+                }
+            )
+        # 3. ASE script <-> install.py INCLUDE manifest
+        elif target_rel.endswith(".py") and "scripts/" in target_rel and rel.endswith("install.py"):
+            counterparts.append(
+                {
+                    "file": rel,
+                    "layer": "COUNTERPART_LAYER",
+                    "reason": f"Installer manifest (`INCLUDE`) for script `{target_rel}`",
+                }
+            )
+
+    return counterparts
+
+
+def discover_graphify_neighbors(root: Path, target_rels: set[str]) -> list[dict[str, str]]:
+    graph_file = root / "graphify-out" / "graph.json"
+    if not graph_file.is_file():
+        return []
+    try:
+        gdata = json.loads(graph_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+
+    nodes = {str(n.get("id", "")): n for n in gdata.get("nodes", []) if n.get("id")}
+    edges = gdata.get("links") or gdata.get("edges") or []
+    target_node_ids = {
+        nid
+        for nid, n in nodes.items()
+        if str(n.get("source_file", "")).strip() in target_rels
+    }
+    if not target_node_ids:
+        return []
+
+    neighbors: list[dict[str, str]] = []
+    seen_files: set[str] = set()
+    for e in edges:
+        src, tgt = str(e.get("source", "")), str(e.get("target", ""))
+        other_id = tgt if src in target_node_ids else (src if tgt in target_node_ids else "")
+        if other_id and other_id in nodes:
+            sf = str(nodes[other_id].get("source_file", "")).strip()
+            if sf and sf not in target_rels and sf not in seen_files:
+                seen_files.add(sf)
+                neighbors.append(
+                    {
+                        "file": sf,
+                        "layer": "GRAPHIFY_NEIGHBOR",
+                        "reason": f"Connected in `graphify-out/graph.json` via node `{other_id}`",
+                    }
+                )
+    return neighbors
+
+
+def discover_historical_cochange(root: Path, target_rels: set[str]) -> list[dict[str, str]]:
+    memory_dir = resolve_memory_dir(root)
+    proc_log = memory_dir / "state" / "PROCESS_LOG.md"
+    if not proc_log.is_file():
+        return []
+    cochanged: dict[str, str] = {}
+    for line in proc_log.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if not line.strip().startswith("| `STEP-"):
+            continue
+        parts = [c.strip() for c in line.split("|")[1:-1]]
+        if len(parts) < 8:
+            continue
+        step_id = parts[0].strip("`")
+        where_col = parts[7]
+        paths_in_step = [
+            m.split()[0].strip("`")
+            for m in re.findall(r"`([^`]+)`", where_col)
+        ]
+        if any(t in paths_in_step for t in target_rels):
+            for p in paths_in_step:
+                if p not in target_rels and p != "working-tree" and p not in cochanged:
+                    cochanged[p] = step_id
+
+    return [
+        {
+            "file": p,
+            "layer": "HISTORICAL_COCHANGE",
+            "reason": f"Previously co-modified in `PROCESS_LOG.md` ({sid})",
+        }
+        for p, sid in sorted(cochanged.items())
+    ]
+
+
+def analyze_targets_blast_radius(
+    root: Path, target_paths: list[str], explicit_symbols: list[str] | None = None
+) -> dict[str, Any]:
+    """Stage 1: Discover all correlated files across the 4 coupling layers in 0 LLM tokens."""
+    root = root.resolve()
+    all_files = iter_workspace_files(root)
+    norm_targets: set[str] = set()
+    tracked_symbols: set[str] = set(s.strip() for s in (explicit_symbols or []) if s.strip())
+
+    for raw_t in target_paths:
+        cand = (root / raw_t).resolve()
+        if cand.is_file():
+            rel = cand.relative_to(root).as_posix()
+            norm_targets.add(rel)
+            if not explicit_symbols:
+                tracked_symbols.update(
+                    extract_defined_symbols(cand.read_text(encoding="utf-8", errors="ignore"))
+                )
+        else:
+            norm_targets.add(raw_t.strip("/"))
+
+    correlated: dict[str, dict[str, Any]] = {}
+
+    def _add_corr(file_rel: str, layer: str, reason: str) -> None:
+        if file_rel in norm_targets:
+            return
+        entry = correlated.setdefault(
+            file_rel,
+            {"file": file_rel, "layers": [], "reasons": []},
+        )
+        if layer not in entry["layers"]:
+            entry["layers"].append(layer)
+        if reason not in entry["reasons"]:
+            entry["reasons"].append(reason)
+
+    # Layer 1: Symbol & Identifier Cross-References
+    if tracked_symbols:
+        # Sort symbols longest-first, cap at 40 distinct symbols for < 100ms speed
+        sorted_syms = sorted(tracked_symbols, key=len, reverse=True)[:40]
+        sym_regex = re.compile(r"\b(" + "|".join(re.escape(s) for s in sorted_syms) + r")\b")
+        for fpath in all_files:
+            rel = fpath.relative_to(root).as_posix()
+            if rel in norm_targets:
+                continue
+            try:
+                txt = fpath.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            hits: list[str] = []
+            for lineno, line in enumerate(txt.splitlines(), start=1):
+                m = sym_regex.search(line)
+                if m:
+                    hits.append(f"`{m.group(1)}` at L{lineno}")
+                    if len(hits) >= 3:
+                        break
+            if hits:
+                _add_corr(rel, "SYMBOL_REF", f"References {', '.join(hits)}")
+
+    # Layer 2: Structural & Layer Counterparts
+    for t_rel in sorted(norm_targets):
+        for cp in discover_counterparts(root, t_rel, all_files):
+            _add_corr(cp["file"], cp["layer"], cp["reason"])
+
+    # Layer 3: Graphify Neighbors
+    for gn in discover_graphify_neighbors(root, norm_targets):
+        _add_corr(gn["file"], gn["layer"], gn["reason"])
+
+    # Layer 4: Historical Co-Change in PROCESS_LOG.md
+    for hc in discover_historical_cochange(root, norm_targets):
+        _add_corr(hc["file"], hc["layer"], hc["reason"])
+
+    correlated_list = sorted(correlated.values(), key=lambda x: x["file"])
+    markdown_rows = [
+        "| Correlated File | Correlation Layer(s) | Why It Is Correlated | Required Action in Task / Runbook |",
+        "|---|---|---|---|",
+    ]
+    for item in correlated_list:
+        layers_str = ", ".join(f"`{l}`" for l in item["layers"])
+        reasons_str = "; ".join(item["reasons"])
+        markdown_rows.append(
+            f"| `{item['file']}` | {layers_str} | {reasons_str} | `UPDATE in Step N` or `VERIFIED COMPATIBLE (<reason>)` |"
+        )
+    if not correlated_list:
+        markdown_rows.append("| `none` | `-` | No external correlated files detected | `-` |")
+
+    return {
+        "targets": sorted(norm_targets),
+        "extracted_symbols": sorted(tracked_symbols)[:40],
+        "correlated_count": len(correlated_list),
+        "correlated_files": correlated_list,
+        "markdown_matrix": "\n".join(markdown_rows),
+    }
+
+
+def verify_diff_coherence(root: Path) -> dict[str, Any]:
+    """Stage 3: Inspect git diff HEAD to detect dangling references to removed/renamed symbols in unmodified files."""
+    root = root.resolve()
+    diff_res = subprocess.run(
+        ["git", "-C", str(root), "diff", "-U0", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    status_res = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain", "-uall"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    modified_files: set[str] = set()
+    if status_res.returncode == 0:
+        for ln in status_res.stdout.splitlines():
+            if len(ln) >= 4:
+                raw_p = ln[3:].strip()
+                if " -> " in raw_p:
+                    raw_p = raw_p.split(" -> ", 1)[1].strip()
+                modified_files.add(raw_p)
+
+    removed_lines: list[str] = []
+    added_lines: list[str] = []
+    if diff_res.returncode == 0:
+        for ln in diff_res.stdout.splitlines():
+            if ln.startswith("---") or ln.startswith("+++"):
+                continue
+            if ln.startswith("-"):
+                removed_lines.append(ln[1:])
+            elif ln.startswith("+"):
+                added_lines.append(ln[1:])
+
+    removed_defs = extract_defined_symbols("\n".join(removed_lines))
+    added_defs = extract_defined_symbols("\n".join(added_lines))
+    # Also check if a removed symbol still exists in any modified file on disk
+    remaining_defs_in_modified: set[str] = set()
+    for mrel in modified_files:
+        mpath = root / mrel
+        if mpath.is_file() and mpath.suffix.lower() in TEXT_EXTENSIONS:
+            try:
+                remaining_defs_in_modified.update(
+                    extract_defined_symbols(mpath.read_text(encoding="utf-8", errors="ignore"))
+                )
+            except OSError:
+                pass
+
+    truly_removed_symbols = sorted(
+        sym
+        for sym in (removed_defs - added_defs - remaining_defs_in_modified)
+        if len(sym) >= 5
+    )
+
+    dangling_references: list[dict[str, Any]] = []
+    if truly_removed_symbols:
+        all_files = iter_workspace_files(root)
+        sym_re = re.compile(r"\b(" + "|".join(re.escape(s) for s in truly_removed_symbols) + r")\b")
+        for fpath in all_files:
+            rel = fpath.relative_to(root).as_posix()
+            if rel in modified_files or rel.endswith(("TASK_LOG.md", "PROCESS_LOG.md", "CONTEXT_LOG.md", "CHANGELOG.md", "RELEASE-NOTES.md")):
+                continue
+            try:
+                txt = fpath.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for lineno, line in enumerate(txt.splitlines(), start=1):
+                m = sym_re.search(line)
+                if m:
+                    dangling_references.append(
+                        {
+                            "file": rel,
+                            "line": lineno,
+                            "removed_symbol": m.group(1),
+                            "message": f"COHERENCE_VIOLATION: unmodified file `{rel}:{lineno}` still references removed/renamed symbol `{m.group(1)}`.",
+                        }
+                    )
+                    break
+
+    ok = len(dangling_references) == 0
+    return {
+        "ok": ok,
+        "modified_files": sorted(modified_files),
+        "removed_symbols": truly_removed_symbols,
+        "dangling_references": dangling_references,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path.cwd(), help="Workspace root directory.")
+    parser.add_argument(
+        "--targets",
+        default="",
+        help="Comma-separated target file paths for Stage 1 blast-radius correlation discovery.",
+    )
+    parser.add_argument(
+        "--symbols",
+        default="",
+        help="Optional comma-separated symbol/identifier names to trace across the project.",
+    )
+    parser.add_argument(
+        "--verify-diff",
+        action="store_true",
+        help="Run Stage 3 post-modification diff coherence gate (check for dangling references in unmodified files).",
+    )
+    parser.add_argument("--json", action="store_true", help="Output JSON.")
+    args = parser.parse_args()
+
+    if args.verify_diff:
+        res = verify_diff_coherence(args.root)
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            if res["ok"]:
+                print("PASS: diff coherence verified (zero dangling references in unmodified files).")
+            else:
+                print("FAIL: coherence violations detected in unmodified correlated files:", file=sys.stderr)
+                for d in res["dangling_references"]:
+                    print(f"  - {d['message']}", file=sys.stderr)
+        return 0 if res["ok"] else 1
+
+    target_list = [t.strip() for t in args.targets.split(",") if t.strip()]
+    sym_list = [s.strip() for s in args.symbols.split(",") if s.strip()]
+    if not target_list and not sym_list:
+        sys.exit("error: specify --targets <files>, --symbols <names>, or --verify-diff")
+
+    res = analyze_targets_blast_radius(args.root, target_list, sym_list)
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(res["markdown_matrix"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -55,6 +55,7 @@ INCLUDE = [
     "scripts/sync-inputs.py",
     "scripts/ase-topology.py",
     "scripts/log-process.py",
+    "scripts/check-coherence.py",
 ]
 ENCAPSULATED_PREFIX = ".ase"
 ENCAPSULATED_ROOTS = ("project-memory", "specs", "templates", "scripts")

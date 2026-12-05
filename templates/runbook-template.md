@@ -25,6 +25,14 @@ pwd
 git status --short
 ```
 
+## 2.5 Correlated Files & Ripple-Effect Matrix (`check-coherence.py`)
+
+> Every correlated file discovered by `python3 .ase/scripts/check-coherence.py --targets <files>` must be either updated in Step 3 below or explicitly marked `VERIFIED COMPATIBLE (<reason>)` so zero correlated files are left out of sync.
+
+| Correlated File | Correlation Layer(s) | Why It Is Correlated | Action in This Runbook |
+|---|---|---|---|
+| `<path/to/correlated_file>` | `SYMBOL_REF` / `COUNTERPART_LAYER` | `<symbol or layer link>` | `UPDATE in Step N` or `VERIFIED COMPATIBLE (<reason>)` |
+
 ## 3. Step-by-Step Implementation Instructions
 
 ### Step 1 — <Short action title>

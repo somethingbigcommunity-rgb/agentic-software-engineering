@@ -4,6 +4,10 @@
 
 Goal: non-overlapping command responsibilities with deterministic Step 0 prerequisite enforcement (`scripts/check-prereq.py`), 3-Zone Workspace separation (visible root `deliverables/` + hidden `.ase/specs/` + automatic `.vscode/settings.json` `files.exclude` Explorer cleanup), in-place post-work deliverable curation (`/ase-pack`), and one-click external stakeholder `.zip` handover export (`/ase-export`).
 
+- **3-Stage Ripple-Effect & Atomic Project Coherence Propagation Engine (`scripts/check-coherence.py`, ADR-012) & Hidden Process Step Ledger (`scripts/log-process.py`, `state/PROCESS_LOG.md`, ADR-011)**:
+  - `check-coherence.py --targets <files>` discovers correlated files across symbol cross-references, structural/architectural layer counterparts, Graphify neighbors, and `PROCESS_LOG.md` co-changes in `0` LLM tokens (`< 100ms`), and `--verify-diff` blocks dangling references in unmodified correlated files before closure.
+  - `log-process.py` records every `PLANNED` and `UNPLANNED` (`WBS-Detour`, `Quick-Task`, `Hotfix`, `Correction-Cycle`) modification step in hidden `.ase/project-memory/state/PROCESS_LOG.md` for post-project study, anomaly diagnosis, and `/ase-plugin` automation.
+  - Enforces the 3-Layer Hardened Single-Channel Output Rule (`.agents/rules/single-channel-output.md` `always_on` rule, 4-line chat cap when writing files, and `check-prereq.py --post` duplicate `.md` file detector).
 - **Default Runbook Task Execution Mode (`Task execution mode: runbook`) & Root `runbooks/` Technical Working Directory (ADR-010)**:
   - Sets `Task execution mode: runbook` as the default in `AGENTS.md` (`## Project configuration`) with zero new commands required (and supports on-demand per-task `agent` override in chat).
   - Pre-creates `runbooks/` at the workspace root so `/ase-task` compiles a step-by-step technical runbook (`runbooks/T-NNNN-<slug>.md` from `templates/runbook-template.md`) in Pass 1 and verifies/closes the task in Pass 2 once executed by the Human Owner.

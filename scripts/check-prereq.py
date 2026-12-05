@@ -252,6 +252,22 @@ def detect_duplicate_markdown_files(root: Path) -> list[str]:
     return violations
 
 
+def run_coherence_diff_check(root: Path) -> list[str]:
+    """Run check-coherence.py --verify-diff to catch unpropagated symbol/rename changes in unmodified files."""
+    script_path = Path(__file__).resolve().parent / "check-coherence.py"
+    if not script_path.is_file():
+        return []
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("check_coherence", script_path)
+    if spec is None or spec.loader is None:
+        return []
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    res = mod.verify_diff_coherence(root)
+    return [d["message"] for d in res.get("dangling_references", [])]
+
+
 def evaluate_prerequisites(root: Path, command: str) -> dict[str, Any]:
     root = root.resolve()
     memory_dir = resolve_memory_dir(root)
@@ -632,6 +648,7 @@ def evaluate_post_command(root: Path, command: str) -> dict[str, Any]:
         "chain_approval_prompt": chain_approval_prompt,
         "graphify_advisory": graphify_advisory,
         "duplicate_file_violations": detect_duplicate_markdown_files(root),
+        "coherence_violations": run_coherence_diff_check(root),
         "next_task": next_task,
     }
 
@@ -670,6 +687,8 @@ def format_post_report(res: dict[str, Any]) -> str:
         lines.append(f"GRAPHIFY ADVISORY: {res['graphify_advisory']}")
     for v in res.get("duplicate_file_violations", []):
         lines.append(f"ERROR: {v}")
+    for c in res.get("coherence_violations", []):
+        lines.append(f"ERROR: {c}")
     return "\n".join(lines)
 
 
