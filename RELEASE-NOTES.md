@@ -4,6 +4,9 @@
 
 Goal: non-overlapping command responsibilities with deterministic Step 0 prerequisite enforcement (`scripts/check-prereq.py`), 3-Zone Workspace separation (visible root `deliverables/` + hidden `.ase/specs/` + automatic `.vscode/settings.json` `files.exclude` Explorer cleanup), in-place post-work deliverable curation (`/ase-pack`), and one-click external stakeholder `.zip` handover export (`/ase-export`).
 
+- **Zero Hidden `scratch/` Scripts & 1:1 Runbook-Execution Parity (`scripts/check-coherence.py --verify-runbook-parity`, ADR-013)**:
+  - Prohibits creating or running temporary scripts outside the workspace (`scratch/*.py`, `/tmp/*.py`) in `AGENTS.md` and the `always_on` `single-channel-output` rule.
+  - Enforces 1:1 parity between `runbooks/T-NNNN-<slug>.md` and real execution across both `runbook` and `agent` modes (including intermediate `correction_cycles` fixes), verified deterministically against `git status` / `git diff` by `check-coherence.py --verify-runbook-parity`.
 - **3-Stage Ripple-Effect & Atomic Project Coherence Propagation Engine (`scripts/check-coherence.py`, ADR-012) & Hidden Process Step Ledger (`scripts/log-process.py`, `state/PROCESS_LOG.md`, ADR-011)**:
   - `check-coherence.py --targets <files>` discovers correlated files across symbol cross-references, structural/architectural layer counterparts, Graphify neighbors, and `PROCESS_LOG.md` co-changes in `0` LLM tokens (`< 100ms`), and `--verify-diff` blocks dangling references in unmodified correlated files before closure.
   - `log-process.py` records every `PLANNED` and `UNPLANNED` (`WBS-Detour`, `Quick-Task`, `Hotfix`, `Correction-Cycle`) modification step in hidden `.ase/project-memory/state/PROCESS_LOG.md` for post-project study, anomaly diagnosis, and `/ase-plugin` automation.

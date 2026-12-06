@@ -440,11 +440,133 @@ def verify_diff_coherence(root: Path) -> dict[str, Any]:
                     break
 
     ok = len(dangling_references) == 0
+    parity = verify_runbook_parity(root)
     return {
-        "ok": ok,
+        "ok": ok and parity["ok"],
         "modified_files": sorted(modified_files),
         "removed_symbols": truly_removed_symbols,
         "dangling_references": dangling_references,
+        "runbook_parity": parity,
+    }
+
+
+FORBIDDEN_SCRATCH_CMD_RE = re.compile(
+    r"(?:python3?|bash|sh|node)\s+[^\n]*?(?:/scratch/[^\s`'\"]+\.(?:py|sh|js)|/tmp/[^\s`'\"]+\.(?:py|sh|js))",
+    re.IGNORECASE,
+)
+
+
+def _is_internal_ase_path(rel_posix: str) -> bool:
+    if rel_posix in ("AGENTS.md", ".graphifyignore", "ASE-PRACTICAL-HANDBOOK.md"):
+        return True
+    return rel_posix.startswith(
+        (
+            ".ase/",
+            "project-memory/",
+            ".agents/",
+            ".github/",
+            ".vscode/",
+            "runbooks/",
+            "deliverables/",
+            "handover/",
+            "inputs/",
+            "templates/",
+            "specs/",
+        )
+    )
+
+
+def verify_runbook_parity(root: Path, explicit_task_id: str | None = None) -> dict[str, Any]:
+    """Verify 1:1 parity between runbooks/T-NNNN-*.md and modified project files, and block external scratch scripts."""
+    root = root.resolve()
+    memory_dir = resolve_memory_dir(root)
+    task_id = explicit_task_id or ""
+    task_status = ""
+
+    if not task_id:
+        nt_path = memory_dir / "state" / "NEXT_TASK.md"
+        if nt_path.is_file():
+            nt_text = nt_path.read_text(encoding="utf-8", errors="ignore")
+            m_id = re.search(r"\*\*ID:\*\*\s*`([^`]+)`", nt_text)
+            m_st = re.search(r"\*\*Status:\*\*\s*`([^`]+)`", nt_text)
+            if m_id:
+                task_id = m_id.group(1).strip()
+            if m_st:
+                task_status = m_st.group(1).strip()
+
+    if not task_id or task_id.lower() == "none" or (task_status and task_status not in ("IN_PROGRESS", "IN_REVIEW")):
+        return {
+            "ok": True,
+            "active_task_id": "none",
+            "runbook_file": None,
+            "violations": [],
+        }
+
+    status_res = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain", "-uall"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    modified_project_files: list[str] = []
+    if status_res.returncode == 0:
+        for ln in status_res.stdout.splitlines():
+            if len(ln) >= 4:
+                raw_p = ln[3:].strip()
+                if " -> " in raw_p:
+                    raw_p = raw_p.split(" -> ", 1)[1].strip()
+                if not _is_internal_ase_path(raw_p):
+                    modified_project_files.append(raw_p)
+
+    runbooks_dir = root / "runbooks"
+    matched_runbooks = (
+        sorted(runbooks_dir.glob(f"{task_id}*.md")) if runbooks_dir.is_dir() else []
+    )
+    violations: list[str] = []
+
+    if not matched_runbooks:
+        if modified_project_files:
+            violations.append(
+                f"RUNBOOK_PARITY_VIOLATION: active task `{task_id}` modified project files ({', '.join(modified_project_files[:5])}) "
+                f"without a corresponding `runbooks/{task_id}-*.md` file."
+            )
+        return {
+            "ok": len(violations) == 0,
+            "active_task_id": task_id,
+            "runbook_file": None,
+            "modified_project_files": modified_project_files,
+            "violations": violations,
+        }
+
+    rb_path = matched_runbooks[0]
+    rb_rel = rb_path.relative_to(root).as_posix()
+    rb_text = rb_path.read_text(encoding="utf-8", errors="ignore")
+
+    # 1. Check for forbidden external scratch / tmp script executions inside fenced code blocks
+    for block_match in re.finditer(r"```.*?```", rb_text, re.DOTALL):
+        block = block_match.group(0)
+        m_scr = FORBIDDEN_SCRATCH_CMD_RE.search(block)
+        if m_scr:
+            violations.append(
+                f"SCRATCH_SCRIPT_VIOLATION: `{rb_rel}` executes a forbidden external temporary script (`{m_scr.group(0).strip()}`). "
+                "Keep all commands and scripts inside the workspace or inline in the runbook."
+            )
+
+    # 2. Check that every modified project file is documented in the runbook
+    for mfile in sorted(set(modified_project_files)):
+        bname = Path(mfile).name
+        if mfile not in rb_text and bname not in rb_text:
+            violations.append(
+                f"RUNBOOK_PARITY_VIOLATION: modified project file `{mfile}` is not documented in `{rb_rel}`. "
+                "Update the runbook so it stays 1:1 reproducible with real execution."
+            )
+
+    return {
+        "ok": len(violations) == 0,
+        "active_task_id": task_id,
+        "runbook_file": rb_rel,
+        "modified_project_files": sorted(set(modified_project_files)),
+        "violations": violations,
     }
 
 
@@ -464,10 +586,33 @@ def main() -> int:
     parser.add_argument(
         "--verify-diff",
         action="store_true",
-        help="Run Stage 3 post-modification diff coherence gate (check for dangling references in unmodified files).",
+        help="Run Stage 3 post-modification diff coherence gate (check for dangling references in unmodified files and 1:1 runbook parity).",
+    )
+    parser.add_argument(
+        "--verify-runbook-parity",
+        action="store_true",
+        help="Verify 1:1 parity between runbooks/T-NNNN-*.md and modified project files (and zero external scratch scripts).",
+    )
+    parser.add_argument(
+        "--task",
+        default=None,
+        help="Optional explicit task ID for --verify-runbook-parity.",
     )
     parser.add_argument("--json", action="store_true", help="Output JSON.")
     args = parser.parse_args()
+
+    if args.verify_runbook_parity:
+        res = verify_runbook_parity(args.root, explicit_task_id=args.task)
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            if res["ok"]:
+                print(f"PASS: 1:1 runbook parity verified for task `{res['active_task_id']}`.")
+            else:
+                print("FAIL: runbook parity violations detected:", file=sys.stderr)
+                for v in res["violations"]:
+                    print(f"  - {v}", file=sys.stderr)
+        return 0 if res["ok"] else 1
 
     if args.verify_diff:
         res = verify_diff_coherence(args.root)
@@ -475,11 +620,13 @@ def main() -> int:
             print(json.dumps(res, indent=2))
         else:
             if res["ok"]:
-                print("PASS: diff coherence verified (zero dangling references in unmodified files).")
+                print("PASS: diff coherence and 1:1 runbook parity verified.")
             else:
-                print("FAIL: coherence violations detected in unmodified correlated files:", file=sys.stderr)
+                print("FAIL: coherence or runbook parity violations detected:", file=sys.stderr)
                 for d in res["dangling_references"]:
                     print(f"  - {d['message']}", file=sys.stderr)
+                for v in res.get("runbook_parity", {}).get("violations", []):
+                    print(f"  - {v}", file=sys.stderr)
         return 0 if res["ok"] else 1
 
     target_list = [t.strip() for t in args.targets.split(",") if t.strip()]

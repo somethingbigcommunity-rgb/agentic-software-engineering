@@ -265,7 +265,9 @@ def run_coherence_diff_check(root: Path) -> list[str]:
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     res = mod.verify_diff_coherence(root)
-    return [d["message"] for d in res.get("dangling_references", [])]
+    msgs = [d["message"] for d in res.get("dangling_references", [])]
+    msgs.extend(res.get("runbook_parity", {}).get("violations", []))
+    return msgs
 
 
 def evaluate_prerequisites(root: Path, command: str) -> dict[str, Any]:

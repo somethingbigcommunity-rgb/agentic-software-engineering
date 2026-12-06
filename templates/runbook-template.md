@@ -3,11 +3,12 @@ task_id: T-NNNN
 parent: US-NNN
 risk: low
 execution_mode: runbook
+parity_mode: 1:1-strict
 status: IN_PROGRESS
 ---
 # Runbook `T-NNNN` — <Task Title>
 
-> **Technical Execution Runbook (`Task execution mode: runbook`):** Follow the ordered steps below to execute `T-NNNN`. When finished (or if any step fails), reply in chat so `/ase-task` can verify the criteria and mark `T-NNNN` `DONE`.
+> **Technical Execution Runbook (`1:1 Execution Parity — Zero Hidden Steps`):** Every command, query, file modification, and intermediate fix for `T-NNNN` must be recorded in this file in exact execution order. Never use external temporary scripts in `scratch/` or `/tmp/`. When finished (or if any step fails), reply in chat so `/ase-task` can verify the criteria and mark `T-NNNN` `DONE`.
 
 ## 1. Objective, Risk & HAG Checkpoints
 
@@ -42,6 +43,9 @@ git status --short
 ```<lang>
 <exact copy-pasteable code or command>
 ```
+
+### Step 2 — Intermediate Fixes & Discovered Commands (Updated In-Place During Execution)
+- *Record here in exact chronological order any intermediate command, query, or fix discovered during execution or `correction_cycles` so this runbook stays 100% reproducible 1:1.*
 
 ## 4. Verification & Acceptance Criteria Checklist
 
