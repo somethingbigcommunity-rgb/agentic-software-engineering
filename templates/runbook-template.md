@@ -1,6 +1,7 @@
 ---
 task_id: T-NNNN
 parent: US-NNN
+task_type: implementation
 risk: low
 execution_mode: runbook
 parity_mode: 1:1-strict
@@ -44,8 +45,14 @@ git status --short
 <exact copy-pasteable code or command>
 ```
 
-### Step 2 — Intermediate Fixes & Discovered Commands (Updated In-Place During Execution)
-- *Record here in exact chronological order any intermediate command, query, or fix discovered during execution or `correction_cycles` so this runbook stays 100% reproducible 1:1.*
+### Step 2 — Intermediate Fixes & Evidence-Grounded Correction Cycles (`Zero Guessing Rule`)
+- *Record here in exact chronological order any intermediate command, query, or fix discovered during execution. Whenever `correction_cycles >= 1`, you MUST consult official documentation before applying any fix and complete a `Correction Cycle N` block below (`check-coherence.py --verify-runbook-parity` blocks closure if `Official Grounding Source:` is missing):*
+
+#### Correction Cycle 1 (Required when `correction_cycles >= 1`)
+- **Failed Command / Error:** `<exact error output or N/A if correction_cycles == 0>`
+- **Root Cause:** `<why it failed>`
+- **Official Grounding Source:** `<URL of official documentation consulted OR exact CLI --help / pydoc inspection command + authoritative syntax/rule>`
+- **Verified Fix Applied:** `<exact change applied based on official docs>`
 
 ## 4. Verification & Acceptance Criteria Checklist
 
@@ -61,4 +68,6 @@ Run the verification command(s) below and confirm each criterion passes:
 
 ```sh
 git checkout -- <modified-files>
+# Or after automatic per-task commit (IN_REVIEW -> DONE):
+git revert <commit_sha>
 ```

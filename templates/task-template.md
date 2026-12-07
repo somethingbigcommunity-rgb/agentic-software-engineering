@@ -2,10 +2,12 @@
 id: T-0000
 parent:
 external:
+task_type: implementation
 risk: medium
 engine: antigravity
 status: TODO
 correction_cycles: 0
+commit_sha: pending
 criteria:
   - <observable result with a clear verification method>
 ---

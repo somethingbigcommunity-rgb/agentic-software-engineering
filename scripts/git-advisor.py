@@ -193,14 +193,17 @@ def inspect_and_advise(
 
     if project_context == "personal":
         execution_policy = (
-            "Project context is `personal`: I will NOT run Git commands before your review, "
-            "but once you confirm (`HAG-01`), I can execute the proposed commit, push, tag, "
+            "Project context is `personal`: per-task local `git commit` runs automatically on `DONE` "
+            "via `--auto-commit-task` (`ADR-014`). I will NOT run remote Git commands before your review, "
+            "but once you confirm (`HAG-01`), I can execute the proposed push, tag, "
             "or release commands directly for you (I never merge into `accepted`)."
         )
     else:
         execution_policy = (
-            "Project context is `work`: I have prepared the milestone Git/GitHub commands below "
-            "for your convenience, but I will NEVER execute `git commit`, `git push`, branch, "
+            "Project context is `work`: per-task local `git commit` runs automatically on `DONE` "
+            "via `--auto-commit-task` (`ADR-014`, committing only clean zero-ASE-footprint project files), "
+            "while I have prepared the remote/milestone Git/GitHub commands below "
+            "for your convenience and I will NEVER execute `git push`, branch, "
             "or remote commands in a work repository. Run them yourself when ready."
         )
 
@@ -453,13 +456,281 @@ def format_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+ASE_INTERNAL_EXCLUDES = (
+    ".ase/",
+    ".agents/",
+    ".github/",
+    "runbooks/",
+    "project-memory/",
+    "handover/",
+)
+
+FORBIDDEN_EXTERNAL_ASE_RE = re.compile(
+    r"\b(?:Agentic Software Engineering|agentic-dcp-template|Development Context Package|"
+    r"Human Approval Gate|HAG-0[1-7]|/ase-[a-z]+|\.ase-install\.json|ase-lead)\b"
+)
+
+
+def _resolve_memory_dir(repo: Path) -> Path:
+    enc = repo / ".ase" / "project-memory"
+    if enc.is_dir():
+        return enc
+    return repo / "project-memory"
+
+
+def _ensure_work_unversioned_excludes(repo: Path) -> None:
+    exclude_path = repo / ".git" / "info" / "exclude"
+    exclude_path.parent.mkdir(parents=True, exist_ok=True)
+    existing = exclude_path.read_text(encoding="utf-8") if exclude_path.is_file() else ""
+    existing_lines = {ln.strip() for ln in existing.splitlines()}
+    to_add = [pat for pat in ASE_INTERNAL_EXCLUDES if pat not in existing_lines]
+    if to_add:
+        prefix = "" if (not existing or existing.endswith("\n")) else "\n"
+        exclude_path.write_text(existing + prefix + "\n".join(to_add) + "\n", encoding="utf-8")
+
+
+def _clean_first_person_summary(raw_title: str, allow_ase_ids: bool) -> str:
+    txt = raw_title.strip().lstrip("#").strip()
+    if not allow_ase_ids:
+        txt = re.sub(r"\(?\b(?:T-\d{4}(?:\.\d+)*|ADR-\d{3}|US-\d{3}|REQ-\d{3}|F-\d{3}|W-\d{2})\b\)?", "", txt)
+        txt = re.sub(r"\s+", " ", txt).strip(" -—:()")
+    if not txt:
+        txt = "implemented and verified the task changes"
+    lower_first = txt[0].lower() + txt[1:] if len(txt) > 1 else txt.lower()
+    if txt.startswith("I "):
+        return txt
+    return f"I {lower_first}"
+
+
+def ensure_clean_baseline(
+    repo: Path,
+    task_id: str | None = None,
+    context_override: str | None = None,
+) -> dict[str, Any]:
+    """Snapshot any pre-existing dirty files before starting a new task so the new task diff is isolated."""
+    repo = repo.resolve()
+    inside_git = _run_git(repo, ["rev-parse", "--is-inside-work-tree"])
+    if inside_git.returncode != 0 or inside_git.stdout.strip() != "true":
+        return {"ok": True, "baseline_committed": False, "commit_sha": None, "reason": "non-git"}
+
+    config = _parse_agents_config(repo)
+    manifest = _read_install_manifest(repo)
+    project_context = (context_override or config.get("project context", "").lower() or "work")
+    if project_context not in ("personal", "work"):
+        project_context = "work"
+    versioned = bool(manifest.get("versioned", False)) if manifest else True
+
+    if project_context == "work" and not versioned:
+        _ensure_work_unversioned_excludes(repo)
+
+    status_res = _run_git(repo, ["status", "--porcelain"])
+    dirty_lines = [ln for ln in status_res.stdout.splitlines() if ln.strip()]
+    if not dirty_lines:
+        return {"ok": True, "baseline_committed": False, "commit_sha": None, "reason": "already_clean"}
+
+    add_res = _run_git(repo, ["add", "-A"])
+    if add_res.returncode != 0:
+        return {
+            "ok": False,
+            "baseline_committed": False,
+            "commit_sha": None,
+            "error": add_res.stderr.strip() or add_res.stdout.strip() or "git add -A failed",
+        }
+    staged_res = _run_git(repo, ["diff", "--cached", "--name-only"])
+    staged_files = [ln.strip() for ln in staged_res.stdout.splitlines() if ln.strip()]
+    if not staged_files:
+        return {"ok": True, "baseline_committed": False, "commit_sha": None, "reason": "already_clean"}
+
+    if versioned or project_context == "personal":
+        msg = f"Baseline checkpoint before {task_id}" if task_id else "Baseline checkpoint before next task"
+    else:
+        msg = "I saved a clean work-in-progress baseline checkpoint"
+
+    c_res = _run_git(repo, ["commit", "-m", msg])
+    if c_res.returncode != 0:
+        return {
+            "ok": False,
+            "baseline_committed": False,
+            "commit_sha": None,
+            "error": c_res.stderr.strip() or c_res.stdout.strip(),
+        }
+    sha_res = _run_git(repo, ["rev-parse", "--short", "HEAD"])
+    short_sha = sha_res.stdout.strip() if sha_res.returncode == 0 else ""
+    return {
+        "ok": True,
+        "baseline_committed": True,
+        "commit_sha": short_sha,
+        "commit_message": msg,
+        "files_committed": staged_files,
+    }
+
+
+def auto_commit_task(
+    repo: Path,
+    task_id: str,
+    summary: str | None = None,
+    context_override: str | None = None,
+) -> dict[str, Any]:
+    """Automatically stage and commit a completed task (IN_REVIEW -> DONE) in any mode (personal or work)."""
+    repo = repo.resolve()
+    inside_git = _run_git(repo, ["rev-parse", "--is-inside-work-tree"])
+    if inside_git.returncode != 0 or inside_git.stdout.strip() != "true":
+        return {"ok": True, "committed": False, "commit_sha": None, "reason": "non-git"}
+
+    config = _parse_agents_config(repo)
+    manifest = _read_install_manifest(repo)
+    project_context = (context_override or config.get("project context", "").lower() or "work")
+    if project_context not in ("personal", "work"):
+        project_context = "work"
+    versioned = bool(manifest.get("versioned", False)) if manifest else True
+    allow_ase_ids = versioned or project_context == "personal"
+
+    if project_context == "work" and not versioned:
+        _ensure_work_unversioned_excludes(repo)
+
+    memory_dir = _resolve_memory_dir(repo)
+    tasks_dir = memory_dir / "dcp" / "04-implementation" / "tasks"
+    matched_tasks = sorted(tasks_dir.glob(f"{task_id}*.md")) if tasks_dir.is_dir() else []
+    task_file = matched_tasks[0] if matched_tasks else None
+    task_log_file = memory_dir / "state" / "TASK_LOG.md"
+
+    raw_title = summary or ""
+    if not raw_title and task_file and task_file.is_file():
+        for ln in task_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if ln.startswith("# "):
+                raw_title = ln[2:].strip()
+                break
+    clean_summary = _clean_first_person_summary(raw_title, allow_ase_ids=allow_ase_ids)
+    commit_msg = f"{task_id}: {clean_summary}" if allow_ase_ids else clean_summary
+
+    add_res = _run_git(repo, ["add", "-A"])
+    if add_res.returncode != 0:
+        return {
+            "ok": False,
+            "committed": False,
+            "commit_sha": None,
+            "error": add_res.stderr.strip() or add_res.stdout.strip() or "git add -A failed",
+        }
+    staged_res = _run_git(repo, ["diff", "--cached", "--name-only"])
+    staged_files = [ln.strip() for ln in staged_res.stdout.splitlines() if ln.strip()]
+
+    if not allow_ase_ids and staged_files:
+        violations: list[str] = []
+        for rel_p in staged_files:
+            fpath = repo / rel_p
+            if fpath.is_file():
+                txt = fpath.read_text(encoding="utf-8", errors="ignore")
+                m_forb = FORBIDDEN_EXTERNAL_ASE_RE.search(txt)
+                if m_forb:
+                    violations.append(f"{rel_p} contains forbidden ASE reference `{m_forb.group(0)}`")
+        if violations:
+            _run_git(repo, ["reset"])
+            return {
+                "ok": False,
+                "committed": False,
+                "commit_sha": None,
+                "error": "EXTERNAL_CLEAN_VIOLATION: " + "; ".join(violations),
+            }
+
+    if staged_files:
+        c_res = _run_git(repo, ["commit", "-m", commit_msg])
+        if c_res.returncode != 0:
+            return {
+                "ok": False,
+                "committed": False,
+                "commit_sha": None,
+                "error": c_res.stderr.strip() or c_res.stdout.strip(),
+            }
+
+    sha_res = _run_git(repo, ["rev-parse", "--short", "HEAD"])
+    short_sha = sha_res.stdout.strip() if sha_res.returncode == 0 else ""
+
+    # Record commit_sha in task front-matter and TASK_LOG.md
+    modified_meta: list[str] = []
+    if short_sha and task_file and task_file.is_file():
+        t_text = task_file.read_text(encoding="utf-8")
+        if re.search(r"^commit_sha:\s*.*$", t_text, re.MULTILINE):
+            new_t_text = re.sub(
+                r"^commit_sha:\s*.*$",
+                f"commit_sha: {short_sha}",
+                t_text,
+                count=1,
+                flags=re.MULTILINE,
+            )
+        elif t_text.startswith("---\n"):
+            parts = t_text.split("---\n", 2)
+            if len(parts) == 3:
+                new_t_text = f"---\n{parts[1]}commit_sha: {short_sha}\n---\n{parts[2]}"
+            else:
+                new_t_text = t_text
+        else:
+            new_t_text = t_text
+        if new_t_text != t_text:
+            task_file.write_text(new_t_text, encoding="utf-8")
+            modified_meta.append(str(task_file.relative_to(repo)))
+
+    if short_sha and task_log_file.is_file():
+        log_lines = task_log_file.read_text(encoding="utf-8").splitlines()
+        updated_log = False
+        for idx in range(len(log_lines) - 1, -1, -1):
+            ln = log_lines[idx]
+            if f"| {task_id} |" in ln and f"[commit: {short_sha}]" not in ln:
+                log_lines[idx] = ln.rstrip()
+                if log_lines[idx].endswith("|"):
+                    log_lines[idx] = log_lines[idx][:-1].rstrip() + f" `[commit: {short_sha}]` |"
+                else:
+                    log_lines[idx] = log_lines[idx] + f" `[commit: {short_sha}]`"
+                updated_log = True
+                break
+        if updated_log:
+            task_log_file.write_text("\n".join(log_lines) + "\n", encoding="utf-8")
+            modified_meta.append(str(task_log_file.relative_to(repo)))
+
+    # If ASE files are versioned, commit the recorded commit_sha metadata update so working tree stays 100% clean
+    if modified_meta and allow_ase_ids:
+        status_after = _run_git(repo, ["status", "--porcelain", "--", *modified_meta])
+        if status_after.returncode == 0 and status_after.stdout.strip():
+            _run_git(repo, ["add", "--", *modified_meta])
+            _run_git(
+                repo,
+                ["commit", "-m", f"{task_id}: I recorded task commit {short_sha} in project memory"],
+            )
+
+    return {
+        "ok": True,
+        "committed": bool(staged_files),
+        "commit_sha": short_sha,
+        "commit_message": commit_msg,
+        "project_context": project_context,
+        "versioned": versioned,
+        "files_committed": staged_files,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--milestone",
-        required=True,
+        required=False,
+        default=None,
         choices=MILESTONES,
         help="Project milestone reached (m0, plan, task, review, release).",
+    )
+    parser.add_argument(
+        "--ensure-clean-baseline",
+        action="store_true",
+        help="Snapshot any pre-existing uncommitted changes before starting a new task.",
+    )
+    parser.add_argument(
+        "--auto-commit-task",
+        default=None,
+        metavar="TASK_ID",
+        help="Automatically stage and commit a completed task (IN_REVIEW -> DONE) in any mode (personal or work).",
+    )
+    parser.add_argument(
+        "--summary",
+        default=None,
+        help="Optional short summary for --auto-commit-task.",
     )
     parser.add_argument(
         "--repo",
@@ -499,6 +770,44 @@ def main() -> int:
         help="Output machine-readable JSON.",
     )
     args = parser.parse_args()
+
+    if args.ensure_clean_baseline:
+        res = ensure_clean_baseline(
+            repo=Path(args.repo),
+            task_id=args.task_id,
+            context_override=args.context,
+        )
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            if not res["ok"]:
+                print(f"FAIL: {res.get('error', 'baseline commit failed')}", file=sys.stderr)
+            elif res["baseline_committed"]:
+                print(f"PASS: committed pre-task baseline `{res['commit_sha']}` ({res['commit_message']}).")
+            else:
+                print(f"PASS: working tree already clean ({res.get('reason', 'clean')}).")
+        return 0 if res["ok"] else 1
+
+    if args.auto_commit_task:
+        res = auto_commit_task(
+            repo=Path(args.repo),
+            task_id=args.auto_commit_task,
+            summary=args.summary,
+            context_override=args.context,
+        )
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            if not res["ok"]:
+                print(f"FAIL: {res.get('error', 'auto-commit failed')}", file=sys.stderr)
+            else:
+                print(
+                    f"PASS: auto-committed task `{args.auto_commit_task}` -> `{res['commit_sha']}` ({res['commit_message']})."
+                )
+        return 0 if res["ok"] else 1
+
+    if not args.milestone:
+        parser.error("one of --milestone, --ensure-clean-baseline, or --auto-commit-task is required")
 
     report = inspect_and_advise(
         repo=Path(args.repo),

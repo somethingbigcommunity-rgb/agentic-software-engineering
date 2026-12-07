@@ -160,6 +160,7 @@ def collect_task_states(memory_dir: Path) -> list[dict[str, str]]:
                     "id": tid,
                     "status": fm.get("status", "TODO").strip() or "TODO",
                     "parent": fm.get("parent", "").strip(),
+                    "task_type": fm.get("task_type", "implementation").strip() or "implementation",
                 }
             )
     return out

@@ -7,7 +7,7 @@ description: "MANDATORY Single-Channel Output & Process Logging Rule. Prevents r
 # Single-Channel Output Rule (Hard 4-Line Chat Cap), Zero Scratch Scripts & 1:1 Runbook Parity
 
 1. **NEVER DUPLICATE TEXT BETWEEN CHAT AND FILES (HARD 4-LINE CHAT CAP):**
-   - When your response is conversational/ephemeral (short Q&A, status check, clarification), write **ONLY in chat** and create zero files.
+   - When your response is conversational/ephemeral (short Q&A, status check, clarification, or Mode 0 Conversational Co-Design), write **ONLY in chat** and create zero files.
    - Whenever you create or update **any** `.md` file on disk (plan, DCP spec, ADR, runbook, review report, questionnaire, audit), write the full content **ONLY inside that single canonical file**, and your chat message in that turn **MUST NOT EXCEED 4 LINES TOTAL**:
      - **Lines 1–2:** Clickable link(s) to the written file(s) (`[basename.md](file:///...)`).
      - **Lines 3–4:** The single approval question (`HAG-01`..`HAG-07` or reactive command chain prompt).
@@ -20,3 +20,9 @@ description: "MANDATORY Single-Channel Output & Process Logging Rule. Prevents r
 4. **MANDATORY PROCESS & MODIFICATION TRACKING (`state/PROCESS_LOG.md`):**
    - Every request that modifies project files must first be converted into a task (`T-NNNN` or WBS `T-NNNN.1`) and executed as one.
    - Whenever you modify project files, record the step in hidden `.ase/project-memory/state/PROCESS_LOG.md` via `python3 .ase/scripts/log-process.py --task <T-ID> --command <cmd> --trigger "<trigger>" --what "<what I changed>" --why "<rationale & driver>" [--pattern-tag "<tag>"]`.
+5. **EVIDENCE-GROUNDED CORRECTION RULE — ZERO TECHNICAL GUESSING ON ERROR (`correction_cycles >= 1` — `ADR-014`):**
+   - On the first error or failed check (`correction_cycles >= 1`), trial-and-error guessing is strictly forbidden. Consult authoritative official documentation first (official docs via web search, CLI `--help` / `pydoc` / module inspection, or dedicated documentation skills/MCPs) and record `Root Cause:`, `Official Grounding Source:`, and `Verified Fix Applied:` inside `runbooks/T-NNNN-<slug>.md` before modifying code.
+6. **CONVERSATIONAL CO-DESIGN VS. 7-TYPE TASK TAXONOMY (`task_type` — `ADR-014`):**
+   - During interactive design discussions with the Human Owner (`Mode 0`), modify zero repository files. Every assigned task declares `task_type: discovery | design | implementation | verification | deploy | documentation | ops` and follows its tailored verification gates.
+7. **100% AUTOMATIC PER-TASK LOCAL GIT COMMIT (`IN_REVIEW -> DONE` — `ADR-014`):**
+   - The Human Owner never runs manual `git commit` commands at task closure in any mode (`personal` or `work`). Always run `python3 .ase/scripts/git-advisor.py --auto-commit-task <T-ID>` automatically when a task transitions to `DONE` and record its `commit_sha` in `T-NNNN-*.md` and `state/TASK_LOG.md`.

@@ -455,6 +455,87 @@ FORBIDDEN_SCRATCH_CMD_RE = re.compile(
     re.IGNORECASE,
 )
 
+VALID_TASK_TYPES = (
+    "discovery",
+    "design",
+    "implementation",
+    "verification",
+    "deploy",
+    "documentation",
+    "ops",
+)
+
+GROUNDING_SOURCE_RE = re.compile(
+    r"(?:\*\*Official Grounding Source:\*\*|Official Grounding Source:)\s*(.+)",
+    re.IGNORECASE,
+)
+
+FORBIDDEN_EXTERNAL_ASE_RE = re.compile(
+    r"\b(?:Agentic Software Engineering|agentic-dcp-template|Development Context Package|"
+    r"Human Approval Gate|HAG-0[1-7]|/ase-[a-z]+|\.ase-install\.json|ase-lead)\b"
+)
+
+
+def _read_task_metadata(memory_dir: Path, task_id: str) -> dict[str, Any]:
+    tasks_dir = memory_dir / "dcp" / "04-implementation" / "tasks"
+    matched = sorted(tasks_dir.glob(f"{task_id}*.md")) if tasks_dir.is_dir() else []
+    task_type = "implementation"
+    correction_cycles = 0
+    if matched:
+        txt = matched[0].read_text(encoding="utf-8", errors="ignore")
+        m_tt = re.search(r"^task_type:\s*([^\s#]+)", txt, re.MULTILINE)
+        if m_tt:
+            task_type = m_tt.group(1).strip().strip("\"'")
+        m_cc = re.search(r"^correction_cycles:\s*(\d+)", txt, re.MULTILINE)
+        if m_cc:
+            correction_cycles = int(m_cc.group(1))
+
+    process_log_cycles = 0
+    plog = memory_dir / "state" / "PROCESS_LOG.md"
+    if plog.is_file():
+        for ln in plog.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if f"| {task_id} |" in ln and "| Correction-Cycle |" in ln:
+                process_log_cycles += 1
+
+    return {
+        "task_type": task_type,
+        "correction_cycles": max(correction_cycles, process_log_cycles),
+        "task_file": str(matched[0]) if matched else None,
+    }
+
+
+def _extract_valid_grounding_sources(rb_text: str) -> list[str]:
+    valid: list[str] = []
+    for m in GROUNDING_SOURCE_RE.finditer(rb_text):
+        raw = m.group(1).strip().strip("`")
+        if not raw:
+            continue
+        if raw.startswith("<") and raw.endswith(">"):
+            continue
+        if raw.lower() in ("n/a", "none", "tbd", "todo", "-"):
+            continue
+        valid.append(raw)
+    return valid
+
+
+def _has_concrete_deploy_rollback(rb_text: str) -> bool:
+    m_sec = re.search(
+        r"^#{2,3}\s+.*?(?:Rollback|Recovery).*?$([\s\S]*?)(?=^#{2,3}\s+|\Z)",
+        rb_text,
+        re.IGNORECASE | re.MULTILINE,
+    )
+    if not m_sec:
+        return False
+    body = m_sec.group(1).strip()
+    if not body:
+        return False
+    # Strip template default placeholder
+    cleaned = re.sub(r"git\s+checkout\s+--\s+<modified-files>", "", body)
+    cleaned = re.sub(r"git\s+revert\s+<commit_sha>", "", cleaned)
+    cleaned = re.sub(r"#.*", "", cleaned)
+    cleaned = re.sub(r"```\w*|```", "", cleaned).strip()
+    return len(cleaned) > 0
+
 
 def _is_internal_ase_path(rel_posix: str) -> bool:
     if rel_posix in ("AGENTS.md", ".graphifyignore", "ASE-PRACTICAL-HANDBOOK.md"):
@@ -523,16 +604,33 @@ def verify_runbook_parity(root: Path, explicit_task_id: str | None = None) -> di
         sorted(runbooks_dir.glob(f"{task_id}*.md")) if runbooks_dir.is_dir() else []
     )
     violations: list[str] = []
+    meta = _read_task_metadata(memory_dir, task_id)
+    task_type = meta["task_type"]
+    required_grounding_cycles = meta["correction_cycles"]
+
+    if task_type not in VALID_TASK_TYPES:
+        violations.append(
+            f"TASK_TYPE_VIOLATION: task `{task_id}` has invalid `task_type: {task_type}`. "
+            f"Must be one of: {', '.join(VALID_TASK_TYPES)}."
+        )
 
     if not matched_runbooks:
-        if modified_project_files:
+        if modified_project_files and task_type in ("implementation", "verification", "deploy"):
             violations.append(
-                f"RUNBOOK_PARITY_VIOLATION: active task `{task_id}` modified project files ({', '.join(modified_project_files[:5])}) "
+                f"RUNBOOK_PARITY_VIOLATION: active `{task_type}` task `{task_id}` modified project files ({', '.join(modified_project_files[:5])}) "
                 f"without a corresponding `runbooks/{task_id}-*.md` file."
+            )
+        if required_grounding_cycles >= 1:
+            violations.append(
+                f"GROUNDING_SOURCE_VIOLATION: task `{task_id}` has `correction_cycles={required_grounding_cycles}` "
+                f"but no `runbooks/{task_id}-*.md` file exists with `Official Grounding Source:`."
             )
         return {
             "ok": len(violations) == 0,
             "active_task_id": task_id,
+            "task_type": task_type,
+            "correction_cycles": required_grounding_cycles,
+            "grounding_sources": [],
             "runbook_file": None,
             "modified_project_files": modified_project_files,
             "violations": violations,
@@ -552,7 +650,33 @@ def verify_runbook_parity(root: Path, explicit_task_id: str | None = None) -> di
                 "Keep all commands and scripts inside the workspace or inline in the runbook."
             )
 
-    # 2. Check that every modified project file is documented in the runbook
+    # 2. Check Evidence-Grounded Correction Rule (Official Grounding Source on correction_cycles >= 1)
+    grounding_sources = _extract_valid_grounding_sources(rb_text)
+    if required_grounding_cycles >= 1 and len(grounding_sources) < required_grounding_cycles:
+        violations.append(
+            f"GROUNDING_SOURCE_VIOLATION: task `{task_id}` has `correction_cycles={required_grounding_cycles}` "
+            f"but `{rb_rel}` documents only {len(grounding_sources)} valid `Official Grounding Source:` entries. "
+            "Zero technical guessing is allowed on error corrections (ADR-014): consult official documentation and record the source in the runbook."
+        )
+
+    # 3. Check task_type-specific rules (ADR-014)
+    if task_type == "deploy" and not _has_concrete_deploy_rollback(rb_text):
+        violations.append(
+            f"DEPLOY_ROLLBACK_VIOLATION: `task_type: deploy` task `{task_id}` must include a concrete, non-placeholder "
+            f"`Rollback` command block in `{rb_rel}`."
+        )
+    elif task_type == "documentation":
+        for mfile in sorted(set(modified_project_files)):
+            fpath = root / mfile
+            if fpath.is_file() and fpath.suffix.lower() in (".md", ".txt", ".html"):
+                txt = fpath.read_text(encoding="utf-8", errors="ignore")
+                m_forb = FORBIDDEN_EXTERNAL_ASE_RE.search(txt)
+                if m_forb:
+                    violations.append(
+                        f"DOCUMENTATION_CLEAN_VIOLATION: modified documentation file `{mfile}` contains forbidden internal ASE reference `{m_forb.group(0)}`."
+                    )
+
+    # 4. Check that every modified project file is documented in the runbook
     for mfile in sorted(set(modified_project_files)):
         bname = Path(mfile).name
         if mfile not in rb_text and bname not in rb_text:
@@ -564,6 +688,9 @@ def verify_runbook_parity(root: Path, explicit_task_id: str | None = None) -> di
     return {
         "ok": len(violations) == 0,
         "active_task_id": task_id,
+        "task_type": task_type,
+        "correction_cycles": required_grounding_cycles,
+        "grounding_sources": grounding_sources,
         "runbook_file": rb_rel,
         "modified_project_files": sorted(set(modified_project_files)),
         "violations": violations,

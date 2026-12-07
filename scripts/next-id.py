@@ -23,12 +23,28 @@ ID_TYPES = {
     "adr": ("ADR", 3, ("adr",)),
 }
 
+TASK_TYPES = (
+    "discovery",
+    "design",
+    "implementation",
+    "verification",
+    "deploy",
+    "documentation",
+    "ops",
+)
+
 WBS_PARENT_TASK_RE = re.compile(r"^T-\d{4}(?:\.\d+)*$")
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--type", required=True, choices=tuple(ID_TYPES))
+    parser.add_argument(
+        "--task-type",
+        choices=TASK_TYPES,
+        default="implementation",
+        help="Optional task_type metadata classification when --type task is used.",
+    )
     parser.add_argument(
         "--under",
         default=None,

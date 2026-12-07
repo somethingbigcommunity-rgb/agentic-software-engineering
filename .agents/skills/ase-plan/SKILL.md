@@ -7,9 +7,10 @@ description: Turn an approved project idea into a minimal Lite MVP specification
 
 > If the repository's root `AGENTS.md` belongs to the team and is not the ASE rules file, the installer placed the ASE rules in `.agents/AGENTS.md`; every reference to `AGENTS.md` in this skill means that file. When `.ase/` encapsulation is present, `project-memory/`, `specs/`, `scripts/`, and `templates/` resolve under `.ase/`. Always use first-person singular (`"I"`, addressing the Human Owner as `"you"`, never `"we"`).
 
-`/ase-plan`, `/ase-memo`, and `/ase-context` are interchangeable entry points with two modes:
+`/ase-plan`, `/ase-memo`, and `/ase-context` are interchangeable entry points with three modes:
+- **Mode 0 — Conversational Co-Design Mode (Pre-Task Chat Discussion):** When the Human Owner discusses ideas, problems, or architecture in chat without asking to create/update the backlog, modify **zero** repository files and discuss directly in chat.
 - **Mode 1 — Continuous Context & Memory Update Mode (`/ase-memo`, `/ase-context`, `/ase-plan <note>`, or natural chat paste/screenshot):** Incrementally ingests `inputs/` and chat notes/screenshots, auto-applies Bucket 1 non-HAG updates immediately without opening a `T-NNNN` task, queries Graphify (`--query-graph`) in 0 tokens, and gates Bucket 2 normative changes (`HAG-02`..`HAG-06`), chaining into Mode 2 upon approval when the backlog or architecture must be reshaped.
-- **Mode 2 — Backlog, Wave & WBS Detour Planning Mode (`/ase-plan`):** Creates or updates one Lite planning increment (`mvp-specification.md`, `REQ-NNN`, `W-NN`, `F-NNN`, `US-NNN`, `T-NNNN` / `T-NNNN.1`).
+- **Mode 2 — Backlog, Wave & WBS Detour Planning Mode (`/ase-plan`):** Creates or updates one Lite planning increment (`mvp-specification.md`, `REQ-NNN`, `W-NN`, `F-NNN`, `US-NNN`, `T-NNNN` / `T-NNNN.1`), assigning each task its explicit `task_type` (`discovery | design | implementation | verification | deploy | documentation | ops`).
 
 ## 0. Step 0 Prerequisite Check & Mode Triage (`check-prereq.py` + `sync-inputs.py`)
 
